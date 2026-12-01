@@ -68,6 +68,17 @@
   <content_rating type="oars-1.1" />
 
   <releases>
+    <release version="0.3.2" date="2026-12-01">
+      <description>
+        <p>PDF export and print preview now render Chinese, Japanese, and Korean text with system CJK fonts.</p>
+        <ul>
+          <li>Mixed Latin/CJK text is split into per-font runs instead of rendering CJK code points as missing-glyph boxes</li>
+          <li>System CJK fonts are discovered through font-kit, preserving the correct face index in TrueType collections</li>
+          <li>Headings, strong emphasis, and table headers use a bold CJK face when the system provides one</li>
+          <li>CJK glyph widths are measured as full-width, improving PDF line wrapping and page-number centering</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.3.1" date="2026-11-11">
       <description>
         <p>YouTube embeds, multi-window editing, a Mermaid second wave, and search-first Settings.</p>

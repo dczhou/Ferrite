@@ -5,6 +5,19 @@ All notable changes to Ferrite will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.2] - 2026-12-01
+
+### Fixed
+
+#### PDF export and print preview
+- **CJK text rendered as missing-glyph boxes** — The native PDF renderer previously passed only the bundled Inter / JetBrains Mono faces to krilla, whose `draw_text` performs no font fallback. Chinese, Japanese, and Korean code points now resolve through system CJK faces found with `font-kit`; mixed Latin/CJK runs are split by actual cmap coverage and shaped per face with HarfRust.
+- **Wrong regional face from `.ttc` collections** — System font loading now preserves the TrueType/OpenType collection index returned by `font-kit`. On Linux, where one `NotoSansCJK-Regular.ttc` contains JP/KR/SC/TC faces, this prevents Chinese documents from silently using the first (Japanese) face. The same fix applies to lazily loaded CJK fonts in the editor.
+- **Chinese/Japanese/Korean bold text** — Headings, `**strong**`, and table headers now use a genuine bold CJK face when available, with the regular face retained in the fallback chain for characters missing from the bold cut.
+- **CJK width measurement** — PDF line wrapping, page-number centering, and strikethrough width now treat CJK/full-width characters as one em instead of half an em.
+
+### Notes
+- PDF export requires at least one CJK font installed by the operating system. Candidate families cover Windows (Microsoft YaHei / JhengHei / Yu Gothic / Malgun Gothic), macOS (PingFang / Hiragino), and Linux (Noto Sans CJK, Source Han Sans, WenQuanYi, Droid Sans Fallback).
+
 ## [0.3.1] - 2026-11-11
 
 ### Added
@@ -1197,6 +1210,7 @@ Complete ground-up reimplementation of the text editor:
 
 ## Version History
 
+- **0.3.2** - PDF/print-preview CJK fallback fonts, correct regional `.ttc` faces, bold CJK headings, and full-width text measurement. See [0.3.2](#032---2026-12-01).
 - **0.3.1** - YouTube embeds, multi-window, Mermaid second wave, CSV cell editing, GitHub HTML subset, search-first Settings, spellcheck, preview lock, CRLF preservation, rendered arrow navigation, and the Linux QA close-out. See [0.3.1](#031---2026-11-11).
 - **0.3.0** - eframe/egui 0.34.2, PDF and themed HTML export, executable code blocks, rendered edit session, split-view scroll sync, accent color, Mermaid first wave, Phosphor icons, session recovery, quick notes
 - **0.2.8** - Command palette, LSP integration (Phases 1-2), HarfRust text shaping, image/PDF viewer tabs, rendered view performance (AST caching, viewport culling, lazy estimation), per-frame O(N) elimination, background file loading, strict line breaks, middle-click close tabs, custom font crash prevention, 13 bug fixes
@@ -1213,6 +1227,7 @@ Complete ground-up reimplementation of the text editor:
 - **0.2.0** - Major feature release (Split View, Mermaid, Minimap, Git integration, and more)
 - **0.1.0** - Initial public release
 
+[0.3.2]: https://github.com/dczhou/Ferrite/releases/tag/v0.3.2
 [0.3.1]: https://github.com/OlaProeis/Ferrite/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/OlaProeis/Ferrite/compare/v0.2.9...v0.3.0
 [0.2.9]: https://github.com/OlaProeis/Ferrite/compare/v0.2.8...v0.2.9
