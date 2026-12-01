@@ -27,11 +27,11 @@ use krilla::num::NormalizedF32;
 use krilla::page::PageSettings;
 use krilla::paint::{Fill, FillRule, Stroke};
 use krilla::surface::Surface;
-use krilla::text::{Font, TextDirection};
 use krilla::Document;
 use std::path::Path;
+use unicode_width::UnicodeWidthChar;
 
-use super::fonts::{load_bundled_fonts, FontLoadError, FontStyle, PdfFonts};
+use super::fonts::{load_pdf_fonts, split_text_runs, FontLoadError, FontStyle, PdfFonts};
 use super::options::PdfExportOptions;
 use super::theme::PdfTheme;
 
@@ -88,7 +88,7 @@ pub fn render_markdown_to_pdf(
     theme: &PdfTheme,
     _base_dir: Option<&Path>,
 ) -> Result<Vec<u8>, PdfExportError> {
-    let fonts = load_bundled_fonts()?;
+    let fonts = load_pdf_fonts(markdown, options.cjk_font_preference)?;
     let mut renderer = Renderer::new(options, theme, fonts);
     renderer.render(markdown);
     renderer.finish()
@@ -980,24 +980,40 @@ fn draw_text_run(
         return;
     }
     let family = if mono { &fonts.mono } else { &fonts.body };
-    let font: Font = family.pick(style);
+    let primary = family.pick_face(style);
+    let runs = split_text_runs(text, primary, &fonts.cjk);
 
     surface.set_fill(Some(Fill {
         paint: color.into(),
         opacity: NormalizedF32::ONE,
         rule: FillRule::NonZero,
     }));
-    surface.draw_text(
-        Point::from_xy(x, y),
-        font,
-        size,
-        text,
-        false,
-        TextDirection::Auto,
-    );
+
+    let mut cursor_x = x;
+    for (face_idx, run_text) in runs {
+        let face = if face_idx == 0 {
+            primary
+        } else {
+            &fonts.cjk[face_idx - 1]
+        };
+        let glyphs = face.shape(run_text);
+        if glyphs.is_empty() {
+            continue;
+        }
+        let run_width: f32 = glyphs.iter().map(|g| g.x_advance * size).sum();
+        surface.draw_glyphs(
+            Point::from_xy(cursor_x, y),
+            &glyphs,
+            face.font.clone(),
+            run_text,
+            size,
+            false,
+        );
+        cursor_x += run_width;
+    }
 
     if strike {
-        let w = approx_text_width(text, size, mono);
+        let w = cursor_x - x;
         let mid_y = y - size * 0.3;
         let mut pb = PathBuilder::new();
         pb.move_to(x, mid_y);
@@ -1066,7 +1082,18 @@ fn paint_horizontal_rule(
 
 fn approx_text_width(text: &str, font_size: f32, mono: bool) -> f32 {
     let factor = if mono { 0.6 } else { 0.5 };
-    text.chars().count() as f32 * font_size * factor
+    text.chars()
+        .map(|c| {
+            // CJK / full-width characters occupy one em, not half an em.
+            // `unicode-width` reports 2 columns for them.
+            let columns = c.width().unwrap_or(0);
+            if columns >= 2 {
+                font_size
+            } else {
+                font_size * factor * columns as f32
+            }
+        })
+        .sum()
 }
 
 fn wrap_plain_text(text: &str, max_width: f32, font_size: f32, mono: bool) -> Vec<String> {

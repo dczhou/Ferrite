@@ -130,6 +130,7 @@ hayro = "0.5"
 # `simple-text` enables surface.draw_text(); `raster-images` enables PNG/JPEG embedding.
 krilla = { version = "0.7", features = ["simple-text", "raster-images"] }
 krilla-svg = "0.7"
+ttf-parser = "0.25"
 
 [patch.crates-io]
 epaint = { path = "vendor/epaint" }

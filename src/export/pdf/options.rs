@@ -2,6 +2,7 @@
 //!
 //! See `docs/technical/planning/pdf-export-pipeline.md` for the design rationale.
 
+use crate::config::CjkFontPreference;
 use serde::{Deserialize, Serialize};
 
 /// Standard page size, in PDF points (1 pt = 1/72 inch).
@@ -189,6 +190,13 @@ pub struct PdfExportOptions {
     pub include_page_numbers: bool,
     /// If true, open the resulting file with the OS default viewer after export.
     pub open_after_export: bool,
+    /// Regional CJK font preference used for PDF glyph selection.
+    ///
+    /// This mirrors the editor's `cjk_font_preference` setting and is filled in
+    /// by the export/print-preview paths.  It is not persisted as part of the
+    /// PDF-specific options; `#[serde(skip)]` keeps the on-disk schema stable.
+    #[serde(skip)]
+    pub cjk_font_preference: CjkFontPreference,
 }
 
 impl Default for PdfExportOptions {
@@ -201,6 +209,7 @@ impl Default for PdfExportOptions {
             use_theme_colors: false,
             include_page_numbers: true,
             open_after_export: false,
+            cjk_font_preference: CjkFontPreference::Auto,
         }
     }
 }

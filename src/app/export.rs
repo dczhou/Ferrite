@@ -227,7 +227,8 @@ impl FerriteApp {
 
         // Resolve theme: use the active editor theme if requested, otherwise
         // a print-friendly default (white page, near-black text).
-        let options = self.state.settings.pdf_export_options.clone();
+        let mut options = self.state.settings.pdf_export_options.clone();
+        options.cjk_font_preference = self.state.settings.cjk_font_preference;
         let theme = if options.use_theme_colors {
             PdfTheme::from_theme_colors(&self.theme_manager.colors(ctx))
         } else {
@@ -299,7 +300,8 @@ impl FerriteApp {
 
         let content = tab.content.clone();
         let source_path = tab.path.clone();
-        let options = self.state.settings.pdf_export_options.clone();
+        let mut options = self.state.settings.pdf_export_options.clone();
+        options.cjk_font_preference = self.state.settings.cjk_font_preference;
         let theme = if options.use_theme_colors {
             PdfTheme::from_theme_colors(&self.theme_manager.colors(ctx))
         } else {

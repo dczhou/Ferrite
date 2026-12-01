@@ -829,6 +829,66 @@ use font_kit::source::SystemSource;
 // NanumGothic bundled fallback removed per user request.
 // We strictly rely on system fonts now.
 
+/// Raw bytes and collection index for a font loaded from the host system.
+///
+/// `font-kit` returns a `Handle` that already knows the correct face index for a
+/// TrueType/OpenType collection (`.ttc`).  Keeping that index is important for
+/// CJK fonts: Linux commonly ships every regional variant in one
+/// `NotoSansCJK-Regular.ttc`, and index 0 is the Japanese face.
+#[derive(Clone)]
+pub(crate) struct SystemFontFace {
+    pub bytes: Arc<Vec<u8>>,
+    pub index: u32,
+}
+
+/// Convert a `font-kit` handle into owned bytes plus the face index.
+fn system_font_face_from_handle(handle: Handle) -> Option<SystemFontFace> {
+    match handle {
+        Handle::Path { path, font_index } => {
+            info!("Found system font at: {:?} (index {font_index})", path);
+            std::fs::read(&path).ok().map(|bytes| SystemFontFace {
+                bytes: Arc::new(bytes),
+                index: font_index,
+            })
+        }
+        Handle::Memory { bytes, font_index } => {
+            info!(
+                "Found system font in memory ({} bytes, index {font_index})",
+                bytes.len()
+            );
+            Some(SystemFontFace {
+                bytes,
+                index: font_index,
+            })
+        }
+    }
+}
+
+/// Select the best system face from a list of candidate family names.
+pub(crate) fn load_system_font_face(families: &[&str]) -> Option<SystemFontFace> {
+    load_system_font_face_with_properties(families, &Properties::new())
+}
+
+/// Select the best system face from a list of candidate family names using the
+/// supplied font properties (weight/style/width).
+fn load_system_font_face_with_properties(
+    families: &[&str],
+    properties: &Properties,
+) -> Option<SystemFontFace> {
+    let source = SystemSource::new();
+    for family in families {
+        info!("Attempting to load system font: {}", family);
+        if let Ok(handle) =
+            source.select_best_match(&[FamilyName::Title((*family).to_string())], properties)
+        {
+            if let Some(face) = system_font_face_from_handle(handle) {
+                return Some(face);
+            }
+        }
+    }
+    None
+}
+
 /// Attempt to load a specific system font from a list of candidates.
 ///
 /// Returns `Some(FontData)` for the first candidate found on the system.
@@ -849,27 +909,12 @@ fn load_system_font_with_preference(
             }
         }
     }
-    let source = SystemSource::new();
-    for family in candidates {
-        info!("Attempting to load system font: {}", family);
-        if let Ok(handle) =
-            source.select_best_match(&[FamilyName::Title(family.to_string())], &Properties::new())
-        {
-            match handle {
-                Handle::Path { path, .. } => {
-                    info!("Found system font at: {:?}", path);
-                    if let Ok(bytes) = std::fs::read(&path) {
-                        return Some(FontData::from_owned(bytes));
-                    }
-                }
-                Handle::Memory { bytes, .. } => {
-                    info!("Found system font in memory ({} bytes)", bytes.len());
-                    return Some(FontData::from_owned(bytes.to_vec()));
-                }
-            }
-        }
-    }
-    None
+    let face = load_system_font_face(candidates)?;
+    let mut data = FontData::from_owned((*face.bytes).clone());
+    // Preserve the collection index; without this a `.ttc` always renders its
+    // first face (often Japanese) regardless of the requested family.
+    data.index = face.index;
+    Some(data)
 }
 
 /// Platform-specific emoji font family names (first match wins).
@@ -1570,18 +1615,70 @@ impl CjkFontState {
 // Per-Language Font Loading
 // ─────────────────────────────────────────────────────────────────────────────
 
+/// Korean font family candidates, in platform preference order.
+pub(crate) const CJK_KR_CANDIDATES: &[&str] = &[
+    "Apple SD Gothic Neo",
+    "Malgun Gothic",
+    "Source Han Sans KR",
+    "Noto Sans CJK KR",
+    "NanumGothic",
+    "Droid Sans Fallback",
+];
+
+/// Japanese font family candidates, in platform preference order.
+pub(crate) const CJK_JP_CANDIDATES: &[&str] = &[
+    "Hiragino Sans",
+    "Hiragino Kaku Gothic ProN",
+    "Yu Gothic",
+    "Meiryo",
+    "Source Han Sans JP",
+    "Noto Sans CJK JP",
+    "IPAGothic",
+    "Droid Sans Japanese",
+    "Droid Sans Fallback",
+];
+
+/// Simplified Chinese font family candidates, in platform preference order.
+pub(crate) const CJK_SC_CANDIDATES: &[&str] = &[
+    "PingFang SC",
+    "Microsoft YaHei",
+    "Source Han Sans SC",
+    "Noto Sans CJK SC",
+    "WenQuanYi Zen Hei",
+    "WenQuanYi Micro Hei",
+    "Droid Sans Fallback",
+];
+
+/// Traditional Chinese font family candidates, in platform preference order.
+pub(crate) const CJK_TC_CANDIDATES: &[&str] = &[
+    "PingFang TC",
+    "Microsoft JhengHei",
+    "Source Han Sans TC",
+    "Noto Sans CJK TC",
+    "WenQuanYi Zen Hei",
+    "Droid Sans Fallback",
+];
+
+/// Resolve a regional CJK preference to the corresponding system font.
+///
+/// `Auto` intentionally falls back to Simplified Chinese here; callers that
+/// know the document's scripts / system locale should resolve `Auto` first.
+pub(crate) fn load_cjk_system_font(preference: CjkFontPreference) -> Option<SystemFontFace> {
+    let candidates = match preference {
+        CjkFontPreference::Korean => CJK_KR_CANDIDATES,
+        CjkFontPreference::Japanese => CJK_JP_CANDIDATES,
+        CjkFontPreference::TraditionalChinese => CJK_TC_CANDIDATES,
+        CjkFontPreference::SimplifiedChinese | CjkFontPreference::Auto => CJK_SC_CANDIDATES,
+    };
+    load_system_font_face(candidates)
+}
+
 /// Load Korean system font.
 fn load_korean_font() -> Option<FontData> {
     // MacOS: Apple SD Gothic Neo
     // Windows: Malgun Gothic
     // Linux: Noto Sans CJK KR, NanumGothic
-    let candidates = [
-        "Apple SD Gothic Neo",
-        "Malgun Gothic",
-        "Noto Sans CJK KR",
-        "NanumGothic",
-    ];
-    load_system_font(&candidates)
+    load_system_font(CJK_KR_CANDIDATES)
 }
 
 /// Load Japanese system font.
@@ -1589,14 +1686,7 @@ fn load_japanese_font() -> Option<FontData> {
     // MacOS: Hiragino Sans, Hiragino Kaku Gothic ProN
     // Windows: Yu Gothic, Meiryo
     // Linux: Noto Sans CJK JP
-    let candidates = [
-        "Hiragino Sans",
-        "Hiragino Kaku Gothic ProN",
-        "Yu Gothic",
-        "Meiryo",
-        "Noto Sans CJK JP",
-    ];
-    load_system_font(&candidates)
+    load_system_font(CJK_JP_CANDIDATES)
 }
 
 /// Load Simplified Chinese system font.
@@ -1604,8 +1694,7 @@ fn load_chinese_sc_font() -> Option<FontData> {
     // MacOS: PingFang SC
     // Windows: Microsoft YaHei
     // Linux: Noto Sans CJK SC
-    let candidates = ["PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC"];
-    load_system_font(&candidates)
+    load_system_font(CJK_SC_CANDIDATES)
 }
 
 /// Load Traditional Chinese system font.
@@ -1613,8 +1702,7 @@ fn load_chinese_tc_font() -> Option<FontData> {
     // MacOS: PingFang TC
     // Windows: Microsoft JhengHei
     // Linux: Noto Sans CJK TC
-    let candidates = ["PingFang TC", "Microsoft JhengHei", "Noto Sans CJK TC"];
-    load_system_font(&candidates)
+    load_system_font(CJK_TC_CANDIDATES)
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

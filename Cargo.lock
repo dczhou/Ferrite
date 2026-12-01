@@ -1909,6 +1909,7 @@ dependencies = [
  "tikv-jemallocator",
  "tokio",
  "toml 0.8.2",
+ "ttf-parser",
  "two-face",
  "unicode-script",
  "unicode-segmentation",
