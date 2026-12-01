@@ -313,3 +313,8 @@ automatically.
 ## History
 
 - **2026-01-23**: Initial SignPath integration approved and configured
+- **2026-12-02**: Created the `dczhou` organization's `Ferrite` project,
+  `release` artifact configuration, and `release-signing` policy; validated a
+  manual signing request with the self-signed trial certificate. CI signing
+  remains blocked until the FreeTrial organization is upgraded to the
+  SignPath Foundation OSS subscription.
