@@ -68,6 +68,16 @@
   <content_rating type="oars-1.1" />
 
   <releases>
+    <release version="0.3.4" date="2026-12-02">
+      <description>
+        <p>Table backgrounds in PDF export and print preview are now drawn correctly.</p>
+        <ul>
+          <li>Header rows use a dark gray band with white bold text</li>
+          <li>Body rows alternate between white and a light gray tint</li>
+          <li>Fixed stale fill state that painted cell rectangles over the table background</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.3.3" date="2026-12-02">
       <description>
         <p>PDF export and print preview now wrap long paragraphs and CJK text to the page width.</p>

@@ -701,8 +701,18 @@ impl<'a> Renderer<'a> {
 
         let muted = self.theme.muted;
         let body_color = self.theme.body;
-        let header_bg = self.theme.code_block_bg;
+        let header_text = self.theme.table_header_text;
+        // Borders are drawn after the row fills, so they need to stay visible on
+        // both the dark header band and the zebra rows.
+        let header_border = rgb::Color::new(150, 155, 165);
+        // On a dark page background the theme's own border color is too dim.
+        let body_border = if self.theme.background.is_some_and(is_dark_rgb) {
+            rgb::Color::new(120, 126, 136)
+        } else {
+            muted
+        };
         let left = self.margin_l;
+        let mut body_row = 0usize;
 
         for (is_header, cells) in rows {
             let mut wrapped: Vec<Vec<String>> = Vec::with_capacity(num_cols);
@@ -734,14 +744,25 @@ impl<'a> Renderer<'a> {
                 FontStyle::Regular
             };
 
-            if is_header {
+            // Header gets a dark band with white bold text; body rows alternate
+            // white and light gray so long tables stay easy to scan.
+            let row_bg = table_row_fill(is_header, body_row, *self.theme);
+            if !is_header {
+                body_row += 1;
+            }
+
+            if let Some(bg) = row_bg {
                 if let Some(rect) = Rect::from_xywh(left, y_top, col_w * num_cols as f32, row_h) {
-                    self.push_op(DrawOp::FilledRect {
-                        rect,
-                        color: header_bg,
-                    });
+                    self.push_op(DrawOp::FilledRect { rect, color: bg });
                 }
             }
+
+            let cell_text_color = if is_header { header_text } else { body_color };
+            let border = if is_header {
+                header_border
+            } else {
+                body_border
+            };
 
             for (col, lines) in wrapped.into_iter().enumerate() {
                 let cell_left = left + col as f32 * col_w;
@@ -749,7 +770,7 @@ impl<'a> Renderer<'a> {
                     self.push_op(DrawOp::RectOutline {
                         rect,
                         width: 0.5,
-                        color: muted,
+                        color: border,
                     });
                 }
                 let mut y = y_top + TABLE_CELL_PADDING + BODY_FONT_SIZE * 0.85;
@@ -761,7 +782,7 @@ impl<'a> Renderer<'a> {
                         style: style_for_cell,
                         mono: false,
                         text: line,
-                        color: body_color,
+                        color: cell_text_color,
                         strike: false,
                     });
                     y += line_height;
@@ -1035,6 +1056,7 @@ fn draw_text_run(
         pb.move_to(x, mid_y);
         pb.line_to(x + w, mid_y);
         if let Some(path) = pb.finish() {
+            surface.set_fill(None);
             surface.set_stroke(Some(Stroke {
                 paint: color.into(),
                 width: 0.6,
@@ -1045,6 +1067,12 @@ fn draw_text_run(
     }
 }
 
+/// Fill a rectangle.
+///
+/// All paint helpers must set *both* fill and stroke state: `Surface::draw_path`
+/// applies whatever is currently set, so a stale fill left over from earlier
+/// text would paint over the rectangle's contents (this is what made table
+/// backgrounds render as alternating black bands).
 fn paint_filled_rect(surface: &mut Surface<'_>, rect: Rect, color: rgb::Color) {
     let mut pb = PathBuilder::new();
     pb.push_rect(rect);
@@ -1054,6 +1082,7 @@ fn paint_filled_rect(surface: &mut Surface<'_>, rect: Rect, color: rgb::Color) {
             opacity: NormalizedF32::ONE,
             rule: FillRule::NonZero,
         }));
+        surface.set_stroke(None);
         surface.draw_path(&path);
     }
 }
@@ -1062,6 +1091,7 @@ fn paint_rect_outline(surface: &mut Surface<'_>, rect: Rect, width: f32, color: 
     let mut pb = PathBuilder::new();
     pb.push_rect(rect);
     if let Some(path) = pb.finish() {
+        surface.set_fill(None);
         surface.set_stroke(Some(Stroke {
             paint: color.into(),
             width,
@@ -1083,6 +1113,7 @@ fn paint_horizontal_rule(
     pb.move_to(x1, y);
     pb.line_to(x2, y);
     if let Some(path) = pb.finish() {
+        surface.set_fill(None);
         surface.set_stroke(Some(Stroke {
             paint: color.into(),
             width,
@@ -1430,6 +1461,27 @@ fn is_near_white(c: rgb::Color) -> bool {
     c.red() > 240 && c.green() > 240 && c.blue() > 240
 }
 
+/// Perceived brightness test used to pick contrasting strokes on a filled row.
+fn is_dark_rgb(c: rgb::Color) -> bool {
+    let luma = 0.299 * c.red() as f32 + 0.587 * c.green() as f32 + 0.114 * c.blue() as f32;
+    luma < 128.0
+}
+
+/// Background fill for one table row.
+///
+/// Header rows get the dark band; body rows alternate white (no fill) and the
+/// light zebra tint, with `body_row` counting only body rows from zero so the
+/// first data row is plain white.
+fn table_row_fill(is_header: bool, body_row: usize, theme: PdfTheme) -> Option<rgb::Color> {
+    if is_header {
+        Some(theme.table_header_bg)
+    } else if body_row % 2 == 1 {
+        Some(theme.table_row_alt_bg)
+    } else {
+        None
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1517,5 +1569,58 @@ mod tests {
             vec!["你", "好，", "world！"]
         );
         assert_eq!(split_break_units("（中文）"), vec!["（中", "文）"]);
+    }
+
+    #[test]
+    fn table_rows_use_header_band_and_zebra_stripes() {
+        let theme = PdfTheme::print_default();
+
+        let header = table_row_fill(true, 0, theme).expect("header needs a fill");
+        assert!(is_dark_rgb(header), "header band must be dark: {header:?}");
+
+        assert_eq!(
+            table_row_fill(false, 0, theme),
+            None,
+            "first body row is white"
+        );
+        let stripe = table_row_fill(false, 1, theme).expect("second body row is tinted");
+        assert!(!is_dark_rgb(stripe), "stripe must be light: {stripe:?}");
+        assert_ne!(
+            (stripe.red(), stripe.green(), stripe.blue()),
+            (255, 255, 255),
+            "stripe must differ from the white rows"
+        );
+        assert_eq!(table_row_fill(false, 2, theme), None);
+        assert_eq!(table_row_fill(false, 3, theme), Some(stripe));
+    }
+
+    #[test]
+    fn render_table_document_succeeds() {
+        let opts = PdfExportOptions::default();
+        let theme = PdfTheme::print_default();
+        let md = "| Name | Value |\n|------|-------|\n| a | 1 |\n| b | 2 |\n| c | 3 |\n";
+        let pdf = render_markdown_to_pdf(md, &opts, &theme, None).expect("table must render");
+        assert!(pdf.starts_with(b"%PDF-"));
+    }
+
+    /// Dev helper: `cargo test write_style_sample -- --ignored --nocapture`
+    /// writes a sample PDF to `/tmp/ferrite-table-sample.pdf` for visual
+    /// inspection of tables, code blocks, quotes and rules.
+    #[test]
+    #[ignore]
+    fn write_style_sample() {
+        let opts = PdfExportOptions::default();
+        let theme = PdfTheme::print_default();
+        let md = "# 样式检查\n\n普通段落，含 `inline code` 和 [链接](https://example.com)。\n\n\
+                  | 功能 | 状态 | 说明 |\n|------|------|------|\n\
+                  | 打印预览 | 正常 | 表格头为深灰色底、白色粗体字 |\n\
+                  | 导出 PDF | 正常 | 内容行白色与浅灰色交替 |\n\
+                  | 长文本换行 | 正常 | 单元格里的超长文本会自动换行 |\n\
+                  | 第四行 | 浅灰 | 这是交替背景的第二条内容行 |\n\
+                  | 第五行 | 白色 | 回到白色背景 |\n\n\
+                  > 引用块应该有一条左侧竖线。\n\n\
+                  ```rust\nfn main() {\n    println!(\"hello\");\n}\n```\n\n---\n\n- 列表项一\n- 列表项二\n";
+        let pdf = render_markdown_to_pdf(md, &opts, &theme, None).expect("render");
+        std::fs::write("/tmp/ferrite-table-sample.pdf", pdf).expect("write");
     }
 }

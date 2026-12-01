@@ -5,6 +5,15 @@ All notable changes to Ferrite will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.4] - 2026-12-02
+
+### Fixed
+
+#### PDF export and print preview
+- **Table backgrounds rendered as black bands** — Every table cell was drawn with `Surface::draw_path`, which applies *both* the current fill and stroke. A fill color left over from the previous text run was therefore painted across each cell rectangle, so header and body backgrounds came out as dark blocks (and covered the zebra stripes). Painting helpers now set their fill/stroke state explicitly; the same bug affected code-block outlines, blockquotes, and horizontal rules whenever they were drawn over a different background.
+- **Table header styling** — Header rows now use a dark gray band (`#40444C`) with white bold text in both the print-default and editor-theme palettes, instead of the near-white code-block tint with dark text.
+- **Zebra striping for table rows** — Body rows alternate between white and a light gray tint (`#F2F4F7`, in dark themes a subtle lift over the page background), so long tables stay readable. Cell borders pick a contrasting gray for the header band and for dark page backgrounds.
+
 ## [0.3.3] - 2026-12-02
 
 ### Fixed
@@ -1217,6 +1226,7 @@ Complete ground-up reimplementation of the text editor:
 
 ## Version History
 
+- **0.3.4** - Correct table backgrounds in PDF/print preview: dark gray header band with white bold text, zebra-striped body rows, and a paint-state fix for every stroked shape. See [0.3.4](#034---2026-12-02).
 - **0.3.3** - PDF/print-preview line wrapping for CJK, long URLs, and table cells; real font-metric measurement. See [0.3.3](#033---2026-12-02).
 - **0.3.2** - PDF/print-preview CJK fallback fonts, correct regional `.ttc` faces, bold CJK headings, and full-width text measurement. See [0.3.2](#032---2026-12-01).
 - **0.3.1** - YouTube embeds, multi-window, Mermaid second wave, CSV cell editing, GitHub HTML subset, search-first Settings, spellcheck, preview lock, CRLF preservation, rendered arrow navigation, and the Linux QA close-out. See [0.3.1](#031---2026-11-11).
@@ -1235,6 +1245,7 @@ Complete ground-up reimplementation of the text editor:
 - **0.2.0** - Major feature release (Split View, Mermaid, Minimap, Git integration, and more)
 - **0.1.0** - Initial public release
 
+[0.3.4]: https://github.com/dczhou/Ferrite/releases/tag/v0.3.4
 [0.3.3]: https://github.com/dczhou/Ferrite/releases/tag/v0.3.3
 [0.3.2]: https://github.com/dczhou/Ferrite/releases/tag/v0.3.2
 [0.3.1]: https://github.com/OlaProeis/Ferrite/compare/v0.3.0...v0.3.1

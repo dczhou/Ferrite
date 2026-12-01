@@ -44,6 +44,16 @@ src/export/pdf/
 This keeps the layout code free of borrow-checker contortions and makes the
 draw operations cheaply cloneable / inspectable.
 
+### Paint state
+
+krilla's `Surface::draw_path` applies **both** the current fill and the
+current stroke, and the surface keeps that state between calls. Every helper
+in `render.rs` therefore sets both explicitly — `paint_filled_rect` clears the
+stroke, and `paint_rect_outline` / `paint_horizontal_rule` clear the fill. If
+the fill is left over from the previous text run, the outline paints a solid
+block in that text color over whatever was underneath, which is what made
+table backgrounds render as opaque bars.
+
 ### Fonts
 
 Inter (proportional) and JetBrains Mono (monospace) are reused from the
@@ -86,7 +96,8 @@ defaults is not punished.
 - Block quotes (with left border bar that follows page breaks)
 - Code blocks (mono font in a tinted panel; **no** syntax colors yet)
 - Inline `code`
-- Tables (equal‑width columns, header tint, cell borders)
+- Tables (equal‑width columns, dark gray header band with white bold text,
+  zebra-striped body rows, cell borders)
 - Horizontal rules
 - Hyperlinks (PDF link annotations point to the URL)
 - Images: rendered as italic placeholders for v1
