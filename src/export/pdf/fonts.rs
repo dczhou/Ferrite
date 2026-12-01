@@ -20,7 +20,8 @@
 
 use crate::config::CjkFontPreference;
 use crate::fonts::{
-    detect_cjk_scripts, detect_system_cjk_locale, load_cjk_system_font, needs_cjk, SystemFontFace,
+    detect_cjk_scripts, detect_system_cjk_locale, load_cjk_system_font, load_cjk_system_font_bold,
+    needs_cjk, SystemFontFace,
 };
 use harfrust::{BufferFlags, FontRef as HarfFontRef, ShaperData, UnicodeBuffer};
 use krilla::text::{Font, KrillaGlyph};
@@ -182,6 +183,10 @@ pub(crate) struct PdfFonts {
     /// CJK fallback faces, in priority order.  Empty when the document and the
     /// system contain no CJK material.
     pub cjk: Vec<PdfFace>,
+    /// Bold CJK fallback faces, in priority order, followed by the regular
+    /// faces as a coverage fallback.  Empty when the document has no bold
+    /// content (headings, `**strong**`, table headers).
+    pub cjk_bold: Vec<PdfFace>,
 }
 
 /// Errors produced while loading a bundled font into krilla.
@@ -223,6 +228,7 @@ pub(crate) fn load_bundled_fonts() -> Result<PdfFonts, FontLoadError> {
             bold_italic: PdfFace::from_bytes(JETBRAINS_BOLD_ITALIC, 0, "JetBrainsMono-BoldItalic")?,
         },
         cjk: Vec::new(),
+        cjk_bold: Vec::new(),
     })
 }
 
@@ -232,7 +238,15 @@ pub(crate) fn load_pdf_fonts(
     preference: CjkFontPreference,
 ) -> Result<PdfFonts, FontLoadError> {
     let mut fonts = load_bundled_fonts()?;
-    fonts.cjk = load_cjk_fallbacks(markdown, preference);
+    fonts.cjk = load_cjk_fallbacks(markdown, preference, false);
+    if document_uses_bold(markdown) {
+        let mut bold = load_cjk_fallbacks(markdown, preference, true);
+        // If the system has no true bold CJK face (or it lacks a character),
+        // fall back to the regular faces.  Clones share the underlying font
+        // data, so this costs no extra bytes.
+        bold.extend(fonts.cjk.iter().cloned());
+        fonts.cjk_bold = bold;
+    }
     Ok(fonts)
 }
 
@@ -280,10 +294,15 @@ fn cjk_fallback_order(markdown: &str, preference: CjkFontPreference) -> Vec<CjkF
     unique
 }
 
-fn load_cjk_fallbacks(markdown: &str, preference: CjkFontPreference) -> Vec<PdfFace> {
+fn load_cjk_fallbacks(markdown: &str, preference: CjkFontPreference, bold: bool) -> Vec<PdfFace> {
     let mut faces = Vec::new();
     for preference in cjk_fallback_order(markdown, preference) {
-        let Some(system) = load_cjk_system_font(preference) else {
+        let system = if bold {
+            load_cjk_system_font_bold(preference)
+        } else {
+            load_cjk_system_font(preference)
+        };
+        let Some(system) = system else {
             continue;
         };
         if let Some(face) = PdfFace::from_system(system) {
@@ -298,6 +317,26 @@ fn load_cjk_fallbacks(markdown: &str, preference: CjkFontPreference) -> Vec<PdfF
         }
     }
     faces
+}
+
+/// Whether the markdown contains any construct rendered with `FontStyle::Bold`.
+///
+/// Headings, strong emphasis, and table headers are the only bold call sites in
+/// the renderer.  Checking before loading avoids paying for a second CJK face
+/// on documents that never use bold text.
+fn document_uses_bold(markdown: &str) -> bool {
+    markdown.lines().any(|line| {
+        let trimmed = line.trim_start();
+        let setext_underline = trimmed.len() >= 2
+            && (trimmed.chars().all(|c| c == '=') || trimmed.chars().all(|c| c == '-'));
+        trimmed.starts_with('#')
+            || trimmed.starts_with('|')
+            || setext_underline
+            || line.contains("**")
+            || line.contains("__")
+            || line.contains("<strong")
+            || line.contains("<b>")
+    })
 }
 
 /// Split `text` into runs that can each be shaped by a single face.
@@ -418,5 +457,35 @@ mod tests {
                 .any(|(idx, text)| *idx == 0 && text.contains("Hello")),
             "Latin text must stay on Inter: {runs:?}"
         );
+    }
+
+    #[test]
+    fn document_bold_detection() {
+        assert!(document_uses_bold("# 标题\n\n正文"));
+        assert!(document_uses_bold("标题\n====\n\n正文"));
+        assert!(document_uses_bold("普通 **粗体** 文本"));
+        assert!(document_uses_bold("| 列 | 列 |\n| --- | --- |"));
+        assert!(!document_uses_bold("只有普通正文，没有任何标题或强调。"));
+    }
+
+    #[test]
+    fn bold_cjk_face_loads_for_headings_when_available() {
+        let fonts = load_pdf_fonts("# 中文标题\n\n正文", CjkFontPreference::SimplifiedChinese)
+            .expect("bundled fonts must load");
+        let Some(face) = fonts.cjk_bold.first() else {
+            // No CJK fonts installed on this host.
+            return;
+        };
+        assert!(face.has_char('中'), "bold CJK face must cover Han");
+        for regular in &fonts.cjk {
+            assert!(
+                fonts
+                    .cjk_bold
+                    .iter()
+                    .any(|bold| bold.index == regular.index
+                        && Arc::ptr_eq(&bold.bytes, &regular.bytes)),
+                "regular faces must remain in the bold fallback chain"
+            );
+        }
     }
 }

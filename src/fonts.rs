@@ -823,7 +823,7 @@ pub fn are_complex_script_fonts_loaded() -> bool {
 
 use font_kit::family_name::FamilyName;
 use font_kit::handle::Handle;
-use font_kit::properties::Properties;
+use font_kit::properties::{Properties, Weight};
 use font_kit::source::SystemSource;
 
 // NanumGothic bundled fallback removed per user request.
@@ -1664,13 +1664,31 @@ pub(crate) const CJK_TC_CANDIDATES: &[&str] = &[
 /// `Auto` intentionally falls back to Simplified Chinese here; callers that
 /// know the document's scripts / system locale should resolve `Auto` first.
 pub(crate) fn load_cjk_system_font(preference: CjkFontPreference) -> Option<SystemFontFace> {
+    load_cjk_system_font_with_properties(preference, &Properties::new())
+}
+
+/// Resolve a regional CJK preference to a bold system face when one exists.
+///
+/// Falls back to the regular face selection (via `select_best_match`) if the
+/// family has no true bold face; callers can then still render bold text with
+/// the regular glyphs.
+pub(crate) fn load_cjk_system_font_bold(preference: CjkFontPreference) -> Option<SystemFontFace> {
+    let mut properties = Properties::new();
+    properties.weight(Weight::BOLD);
+    load_cjk_system_font_with_properties(preference, &properties)
+}
+
+fn load_cjk_system_font_with_properties(
+    preference: CjkFontPreference,
+    properties: &Properties,
+) -> Option<SystemFontFace> {
     let candidates = match preference {
         CjkFontPreference::Korean => CJK_KR_CANDIDATES,
         CjkFontPreference::Japanese => CJK_JP_CANDIDATES,
         CjkFontPreference::TraditionalChinese => CJK_TC_CANDIDATES,
         CjkFontPreference::SimplifiedChinese | CjkFontPreference::Auto => CJK_SC_CANDIDATES,
     };
-    load_system_font_face(candidates)
+    load_system_font_face_with_properties(candidates, properties)
 }
 
 /// Load Korean system font.

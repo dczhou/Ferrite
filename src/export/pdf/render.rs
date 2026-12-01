@@ -981,7 +981,13 @@ fn draw_text_run(
     }
     let family = if mono { &fonts.mono } else { &fonts.body };
     let primary = family.pick_face(style);
-    let runs = split_text_runs(text, primary, &fonts.cjk);
+    let fallbacks =
+        if matches!(style, FontStyle::Bold | FontStyle::BoldItalic) && !fonts.cjk_bold.is_empty() {
+            &fonts.cjk_bold
+        } else {
+            &fonts.cjk
+        };
+    let runs = split_text_runs(text, primary, fallbacks);
 
     surface.set_fill(Some(Fill {
         paint: color.into(),
@@ -994,7 +1000,7 @@ fn draw_text_run(
         let face = if face_idx == 0 {
             primary
         } else {
-            &fonts.cjk[face_idx - 1]
+            &fallbacks[face_idx - 1]
         };
         let glyphs = face.shape(run_text);
         if glyphs.is_empty() {
