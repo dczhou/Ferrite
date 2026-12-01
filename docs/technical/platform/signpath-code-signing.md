@@ -23,7 +23,9 @@ Ferrite uses [SignPath](https://signpath.io/) for code signing Windows artifacts
 │  Unsigned Artifacts │
 │  - ferrite.exe      │
 │  - MSI installer    │
+│  - Inno Setup exe   │
 │  - Portable zip     │
+│  - PortableApps PAF │
 └──────────┬──────────┘
            │
            ▼
@@ -43,7 +45,9 @@ Ferrite uses [SignPath](https://signpath.io/) for code signing Windows artifacts
 │   Signed Artifacts  │
 │  - ferrite.exe ✓    │
 │  - MSI installer ✓  │
+│  - Inno Setup exe ✓ │
 │  - Portable zip ✓   │
+│  - PortableApps ✓   │
 └──────────┬──────────┘
            │
            ▼
@@ -69,6 +73,9 @@ Defines the structure of artifacts to sign:
     <msi-file path="ferrite-windows-x64.msi">
       <authenticode-sign />
     </msi-file>
+    <pe-file path="ferrite-windows-x64-setup.exe">
+      <authenticode-sign />
+    </pe-file>
     <pe-file path="ferrite-portableapps.paf.exe">
       <authenticode-sign />
     </pe-file>
@@ -102,15 +109,49 @@ named `SIGNPATH_ENABLED`:
 - `true`: SignPath signs the Windows artifacts before the release is created.
 
 The project slug and signing policy default to `Ferrite` and
-`release-signing`. Override them with the optional repository variables
-`SIGNPATH_PROJECT_SLUG` and `SIGNPATH_SIGNING_POLICY_SLUG` if your SignPath
-project uses different names.
+`release-signing`, and the artifact configuration defaults to `release`.
+Override them with the optional repository variables `SIGNPATH_PROJECT_SLUG`,
+`SIGNPATH_SIGNING_POLICY_SLUG`, and `SIGNPATH_ARTIFACT_CONFIGURATION_SLUG` if
+your SignPath project uses different names.
 
 > **Fork note:** the upstream SignPath organization and GitHub App installation
 > belong to `OlaProeis/Ferrite`. A fork cannot reuse the upstream
 > `SIGNPATH_API_TOKEN`; it needs its own SignPath project, GitHub App
 > installation, and trusted-build link. Until that exists, use the unsigned
 > Windows workflow described below.
+
+## Current Status (2026-12-02)
+
+The `dczhou/Ferrite` SignPath organization is set up, but it is still on the
+**FreeTrial** subscription:
+
+| Item | Value |
+|------|-------|
+| Organization | `dczhou` (`5180a6f6-657b-4a3f-99e2-e0c95f0bb3ee`) |
+| Project | `Ferrite` (status `Valid`) |
+| Artifact configuration | `release` (default; portable ZIP, MSI, Inno Setup, PAF) |
+| Signing policy | `release-signing` (purpose `ReleaseSigning`) |
+| Certificate | `Decheng_Zhou`, self-signed, valid until 2030-12-01 |
+| Submitter | `dczhou` |
+
+A manual signing request (`1d5304ca-345d-4706-8806-f0310d7c72da`) completed
+successfully and all four Windows artifacts contain an Authenticode signature.
+Because the trial certificate is self-signed, signature-chain verification
+fails with `self-signed certificate` and Windows still reports an unknown
+publisher. These test-signed binaries are therefore **not** published as
+trusted release assets.
+
+The FreeTrial subscription disables the features that CI signing depends on:
+
+- `TrustedBuildSystems` — cannot add the predefined GitHub.com build system or
+  link it to the project;
+- `SigningRequestOrigin` — a request cannot carry repository/build metadata;
+- `DisableMalwareScanning` — the policy must keep malware scanning enabled.
+
+Consequently `sign-windows` cannot run until the organization is upgraded to
+the free SignPath Foundation OSS subscription and a trusted release
+certificate is issued. The repository-side configuration is complete and only
+needs the secrets/variables below once that approval arrives.
 
 ## Unsigned Windows Build
 
@@ -136,7 +177,9 @@ project is configured:
    secrets (**Settings → Secrets and variables → Actions → Secrets**).
 3. If the SignPath project/policy is not named `Ferrite` /
    `release-signing`, add `SIGNPATH_PROJECT_SLUG` and
-   `SIGNPATH_SIGNING_POLICY_SLUG` variables.
+   `SIGNPATH_SIGNING_POLICY_SLUG` variables. Add
+   `SIGNPATH_ARTIFACT_CONFIGURATION_SLUG` if the configuration is not named
+   `release`.
 4. Install the SignPath GitHub App on the fork and link
    `dczhou/Ferrite` to the trusted build system.
 5. Run the release workflow on a tag and verify the artifacts show a valid
@@ -164,6 +207,7 @@ only if the SignPath project/policy names differ from the defaults:
 ```bash
 gh variable set SIGNPATH_PROJECT_SLUG --body your-project -R dczhou/Ferrite
 gh variable set SIGNPATH_SIGNING_POLICY_SLUG --body release-signing -R dczhou/Ferrite
+gh variable set SIGNPATH_ARTIFACT_CONFIGURATION_SLUG --body release -R dczhou/Ferrite
 ```
 
 ## SignPath Dashboard Setup
@@ -188,39 +232,58 @@ SignPath's confirmation that the fork is covered.
 
 ### 1. Organization Setup
 
-1. Accept the invitation to your SignPath OSS organization
-2. Log in at https://app.signpath.io
+1. Sign in at https://app.signpath.io with the GitHub account that owns
+   `dczhou/Ferrite`.
+2. Apply at https://signpath.org/apply and wait for the OSS subscription to be
+   approved. Approval also issues the publicly trusted release certificate.
 
-### 2. Project Configuration
+### 2. Project Configuration (already done)
 
-1. Create a project named `ferrite`
-2. Add the artifact configuration (copy from `.signpath/artifact-configuration.xml`)
-3. Create a signing policy named `release-signing`
+The `Ferrite` project, the `release` artifact configuration, and the
+`release-signing` policy already exist in the `dczhou` organization. If they
+ever need to be recreated, use `.signpath/artifact-configuration.xml` as the
+configuration and `Decheng_Zhou` as the signing certificate.
 
-### 3. Trusted Build System
+### 3. Trusted Build System (after OSS approval)
 
-1. Add the predefined "GitHub.com" trusted build system to your organization
-2. Link it to the Ferrite project
-3. Install the [SignPath GitHub App](https://github.com/apps/signpath) and allow access to the repository
+1. Add the predefined "GitHub.com" trusted build system to the organization.
+2. Link it to the `Ferrite` project.
+3. Install the [SignPath GitHub App](https://github.com/apps/signpath) and allow
+   access to `dczhou/Ferrite`.
+4. Edit the signing policy to require the trusted build system.
+
+The FreeTrial subscription rejects all four operations above with
+`The TrustedBuildSystems feature is disabled for this subscription`.
 
 ## Testing
 
-### With Self-Signed Certificate
+### With the Self-Signed Trial Certificate
 
-For initial testing, SignPath provides a self-signed test certificate:
+The trial certificate cannot be used from GitHub Actions (see the FreeTrial
+restrictions above), but a maintainer can submit an artifact manually:
 
-1. Create a test tag: `git tag v0.2.5-hotfix.3-test && git push --tags`
-2. Verify the workflow completes successfully
-3. Download and test the signed artifacts
-4. Delete the test release if needed
+1. Assemble an outer ZIP containing `ferrite-portable-windows-x64.zip`,
+   `ferrite-windows-x64.msi`, `ferrite-windows-x64-setup.exe`, and
+   `ferrite-portableapps.paf.exe`.
+2. `POST` it to
+   `/Api/v1/{organizationId}/SigningRequests/SubmitWithArtifact` with
+   `projectSlug=Ferrite`, `signingPolicySlug=release-signing`,
+   `artifactConfigurationSlug=release`, and `artifact=@outer.zip`.
+3. Poll `/SigningRequests/{id}/Status` until `workflowStatus` is `Completed`,
+   then download `/SigningRequests/{id}/SignedArtifact`.
+4. Verify with `osslsigncode verify -in <file>`. With the trial certificate the
+   signature is present but the chain check ends in `self-signed certificate`,
+   which is expected and does not make Windows trust the binary.
+
+Never publish trial-signed binaries as trusted releases; only a
+Foundation-issued certificate changes the SmartScreen result.
 
 ### With Production Certificate
 
-After successful testing:
-
-1. Contact SignPath to request the production certificate
-2. SignPath will review your setup and import the certificate
-3. Future releases will use the production certificate automatically
+After the OSS subscription is approved, SignPath issues the release certificate
+and enables trusted build systems. Then set `SIGNPATH_ENABLED=true` and run the
+release workflow; future releases use the production certificate
+automatically.
 
 ## Troubleshooting
 

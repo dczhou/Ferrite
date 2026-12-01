@@ -153,13 +153,8 @@ jobs:
           path: |
             ferrite-portable-windows-x64.zip
             ferrite-windows-x64.msi
+            ferrite-windows-x64-setup.exe
             ferrite-portableapps.paf.exe
-
-      - name: Upload unsigned Inno Setup installer
-        uses: actions/upload-artifact@v4
-        with:
-          name: ferrite-windows-inno-setup
-          path: ferrite-windows-x64-setup.exe
 
   # Sign Windows artifacts with SignPath (OSS code signing)
   sign-windows:
@@ -175,12 +170,13 @@ jobs:
     steps:
       - name: Submit to SignPath
         id: signpath
-        uses: signpath/github-action-submit-signing-request@v2
+        uses: signpath/github-action-submit-signing-request@v3
         with:
           api-token: '${{ secrets.SIGNPATH_API_TOKEN }}'
           organization-id: '${{ secrets.SIGNPATH_ORGANIZATION_ID }}'
           project-slug: "${{ vars.SIGNPATH_PROJECT_SLUG || 'Ferrite' }}"
           signing-policy-slug: "${{ vars.SIGNPATH_SIGNING_POLICY_SLUG || 'release-signing' }}"
+          artifact-configuration-slug: "${{ vars.SIGNPATH_ARTIFACT_CONFIGURATION_SLUG || 'release' }}"
           github-artifact-id: '${{ needs.build-windows.outputs.artifact-id }}'
           wait-for-completion: true
           output-artifact-directory: 'signed'
@@ -205,6 +201,12 @@ jobs:
         with:
           name: ferrite-portableapps
           path: signed/ferrite-portableapps.paf.exe
+
+      - name: Upload signed Inno Setup installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: ferrite-windows-setup
+          path: signed/ferrite-windows-x64-setup.exe
 
   build-linux:
     name: Build Linux
@@ -436,6 +438,12 @@ jobs:
         with:
           name: ferrite-portableapps
 
+      - name: Download signed Inno Setup installer
+        if: ${{ needs.sign-windows.result == 'success' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: ferrite-windows-setup
+
       - name: Download unsigned Windows artifacts
         if: ${{ needs.sign-windows.result != 'success' }}
         uses: actions/download-artifact@v4
@@ -448,12 +456,8 @@ jobs:
         run: |
           cp unsigned-windows/ferrite-portable-windows-x64.zip .
           cp unsigned-windows/ferrite-windows-x64.msi .
+          cp unsigned-windows/ferrite-windows-x64-setup.exe .
           cp unsigned-windows/ferrite-portableapps.paf.exe .
-
-      - name: Download unsigned Inno Setup installer
-        uses: actions/download-artifact@v4
-        with:
-          name: ferrite-windows-inno-setup
 
       - name: Rename PortableApps installer with version
         run: |

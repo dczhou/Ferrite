@@ -8,6 +8,8 @@
   Signed artifacts:
   - ferrite-portable-windows-x64.zip: Contains ferrite.exe (portable build)
   - ferrite-windows-x64.msi: MSI installer (signs MSI and embedded exe automatically)
+  - ferrite-windows-x64-setup.exe: Inno Setup installer
+  - ferrite-portableapps.paf.exe: PortableApps.com installer
 -->
 <artifact-configuration xmlns="http://signpath.io/artifact-configuration/v1">
   <!-- GitHub Actions wraps uploaded artifacts in a zip -->
@@ -23,6 +25,11 @@
     <msi-file path="ferrite-windows-x64.msi">
       <authenticode-sign />
     </msi-file>
+
+    <!-- Inno Setup installer (contains the app payload) -->
+    <pe-file path="ferrite-windows-x64-setup.exe">
+      <authenticode-sign />
+    </pe-file>
 
     <!-- PortableApps.com installer (NSIS self-extracting executable) -->
     <pe-file path="ferrite-portableapps.paf.exe">
