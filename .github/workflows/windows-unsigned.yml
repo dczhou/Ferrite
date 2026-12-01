@@ -1,0 +1,162 @@
+# Build Windows artifacts without requiring SignPath code-signing secrets.
+#
+# The regular Release workflow signs Windows artifacts through SignPath and
+# therefore cannot complete on a fork that has no SignPath credentials.  This
+# workflow is a manual escape hatch: it builds the same Windows artifacts and
+# attaches them to an existing GitHub release, unsigned.
+#
+# The resulting binaries will trigger Windows SmartScreen's "unknown publisher"
+# prompt.  Use the signed release workflow once SignPath is configured.
+
+name: Windows Unsigned Build
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag to build and attach artifacts to
+        required: true
+        default: v0.3.2
+      upload_to_release:
+        description: Attach the built artifacts to the GitHub release
+        required: true
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    name: Build unsigned Windows artifacts
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout release tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag }}
+
+      - name: Install Rust (MSRV from rust-toolchain.toml)
+        uses: dtolnay/rust-toolchain@1.92.0
+
+      - name: Build release
+        run: cargo build --release
+
+      - name: Create portable release archive
+        shell: pwsh
+        run: |
+          mkdir release
+          copy target\release\ferrite.exe release\
+          mkdir release\portable
+          $portableReadme = @(
+            "This folder stores your Ferrite settings and session data."
+            ""
+            "You can safely delete this file - it's just here to ensure"
+            "the portable folder is included in the zip archive."
+          ) -join "`r`n"
+          Set-Content -Path release\portable\README.txt -Value $portableReadme -NoNewline
+          $readme = @(
+            "Ferrite - Portable Edition"
+            "==========================="
+            ""
+            "This is the portable version of Ferrite. All your settings,"
+            "sessions, and data will be stored in the 'portable' folder"
+            "next to ferrite.exe."
+            ""
+            "To use:"
+            "1. Extract this folder anywhere (USB drive, local folder, etc.)"
+            "2. Run ferrite.exe"
+            "3. Your configuration will be saved in the 'portable' subfolder"
+            ""
+            "This version does not modify your system - perfect for USB drives"
+            "or trying Ferrite without installation."
+            ""
+            "For a traditional Windows installation, use the .msi installer instead."
+          ) -join "`r`n"
+          Set-Content -Path release\README.txt -Value $readme -NoNewline
+          Compress-Archive -Path release\* -DestinationPath ferrite-portable-windows-x64.zip
+
+      - name: Install cargo-wix
+        run: cargo install cargo-wix
+
+      - name: Build MSI installer
+        run: cargo wix --nocapture
+
+      - name: Copy MSI to workspace root
+        run: copy target\wix\*.msi .\ferrite-windows-x64.msi
+
+      - name: Build Inno Setup installer
+        shell: pwsh
+        run: |
+          if (-not (Test-Path assets\icons\windows\app.ico)) {
+            pip install --quiet Pillow
+            python -c @"
+          from PIL import Image
+          src = 'assets/icons/icon_256.png'
+          dst = 'assets/icons/windows/app.ico'
+          img = Image.open(src).convert('RGBA')
+          sizes = [(16, 16), (32, 32), (48, 48), (256, 256)]
+          imgs = [img.resize(s, Image.Resampling.LANCZOS) for s in sizes]
+          imgs[0].save(dst, format='ICO', sizes=sizes, append_images=imgs[1:])
+          "@
+          }
+          choco install innosetup -y --no-progress
+          $version = "${{ inputs.tag }}".TrimStart('v')
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /DMyAppVersion=$version installer\ferrite.iss
+          Copy-Item installer\Output\ferrite-windows-x64-setup.exe .\ferrite-windows-x64-setup.exe
+
+      - name: Build PortableApps.com installer
+        shell: pwsh
+        run: |
+          $version = "${{ inputs.tag }}".TrimStart('v')
+          Write-Output "Building PAF installer for version $version"
+
+          pip install --quiet Pillow
+          python -c @"
+          from PIL import Image
+          src = 'assets/icons/icon_256.png'
+          dst = 'portable/FerriteMDPortable/App/AppInfo'
+          img = Image.open(src).convert('RGBA')
+          for size, name in [(16,'appicon_16.png'),(32,'appicon_32.png'),(128,'appicon_128.png')]:
+              img.resize((size,size), Image.Resampling.LANCZOS).save(f'{dst}/{name}','PNG')
+          sizes = [(16,16),(32,32),(48,48),(256,256)]
+          imgs = [img.resize(s, Image.Resampling.LANCZOS) for s in sizes]
+          imgs[0].save(f'{dst}/appicon.ico', format='ICO', sizes=sizes, append_images=imgs[1:])
+          "@
+
+          $appinfo = Get-Content portable/FerriteMDPortable/App/AppInfo/appinfo.ini -Raw
+          $appinfo = $appinfo -replace 'PackageVersion=.*', "PackageVersion=$version.0"
+          $appinfo = $appinfo -replace 'DisplayVersion=.*', "DisplayVersion=$version"
+          Set-Content -Path portable/FerriteMDPortable/App/AppInfo/appinfo.ini -Value $appinfo -NoNewline
+
+          New-Item -ItemType Directory -Force -Path portable\FerriteMDPortable\App\Ferrite | Out-Null
+          Copy-Item target\release\ferrite.exe portable\FerriteMDPortable\App\Ferrite\ferrite.exe
+
+          choco install nsis -y --no-progress
+          $nsisExe = "C:\Program Files (x86)\NSIS\makensis.exe"
+          & $nsisExe /DAPPVERSION=$version portable\installer.nsi
+          Copy-Item "portable\FerriteMDPortable_${version}_English.paf.exe" .\ferrite-portableapps.paf.exe
+          Move-Item .\ferrite-portableapps.paf.exe "FerriteMDPortable_${version}_English.paf.exe"
+
+      - name: Upload workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-unsigned-${{ inputs.tag }}
+          path: |
+            ferrite-portable-windows-x64.zip
+            ferrite-windows-x64.msi
+            ferrite-windows-x64-setup.exe
+            FerriteMDPortable_*_English.paf.exe
+
+      - name: Attach unsigned artifacts to release
+        if: ${{ inputs.upload_to_release }}
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.tag }}
+          files: |
+            ferrite-portable-windows-x64.zip
+            ferrite-windows-x64.msi
+            ferrite-windows-x64-setup.exe
+            FerriteMDPortable_*_English.paf.exe
+          fail_on_unmatched_files: true

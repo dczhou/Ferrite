@@ -1,12 +1,17 @@
 # Release workflow - builds and publishes when a version tag is pushed
 # Usage: git tag v0.1.0 && git push --tags
 #
-# This workflow builds for all platforms, signs Windows artifacts via SignPath
-# (production certificate from SignPath Foundation), and creates a GitHub release.
+# This workflow builds for all platforms, optionally signs Windows artifacts via
+# SignPath (production certificate from SignPath Foundation), and creates a
+# GitHub release.  When SignPath is not configured, the unsigned Windows
+# artifacts are published instead so a release is never blocked on signing.
 #
-# Required secrets:
+# Optional SignPath configuration:
+#   Repository variable SIGNPATH_ENABLED=true
 #   SIGNPATH_API_TOKEN        - API token from SignPath.io (submitter permissions)
 #   SIGNPATH_ORGANIZATION_ID  - Organization ID from SignPath.io dashboard
+#   SIGNPATH_PROJECT_SLUG     - optional, defaults to "Ferrite"
+#   SIGNPATH_SIGNING_POLICY_SLUG - optional, defaults to "release-signing"
 
 name: Release
 
@@ -160,6 +165,7 @@ jobs:
   sign-windows:
     name: Sign Windows Artifacts
     needs: [build-windows]
+    if: ${{ vars.SIGNPATH_ENABLED == 'true' }}
     runs-on: ubuntu-latest
     permissions:
       id-token: write   # Required for SignPath trusted build verification (OIDC)
@@ -173,8 +179,8 @@ jobs:
         with:
           api-token: '${{ secrets.SIGNPATH_API_TOKEN }}'
           organization-id: '${{ secrets.SIGNPATH_ORGANIZATION_ID }}'
-          project-slug: 'Ferrite'
-          signing-policy-slug: 'release-signing'
+          project-slug: "${{ vars.SIGNPATH_PROJECT_SLUG || 'Ferrite' }}"
+          signing-policy-slug: "${{ vars.SIGNPATH_SIGNING_POLICY_SLUG || 'release-signing' }}"
           github-artifact-id: '${{ needs.build-windows.outputs.artifact-id }}'
           wait-for-completion: true
           output-artifact-directory: 'signed'
@@ -367,18 +373,24 @@ jobs:
   # block from docs/github-release-checklist.md into the release description (#130).
   release:
     name: Create Release
-    needs: [sign-windows, build-linux, build-macos-arm64, build-macos-intel]
+    needs: [build-windows, sign-windows, build-linux, build-macos-arm64, build-macos-intel]
+    # A skipped sign-windows job means "publish unsigned Windows artifacts";
+    # a failed signing job still blocks the release rather than silently
+    # downgrading a signed release to unsigned.
+    if: ${{ !cancelled() && needs.build-windows.result == 'success' && (needs.sign-windows.result == 'success' || needs.sign-windows.result == 'skipped') && needs.build-linux.result == 'success' && needs.build-macos-arm64.result == 'success' && needs.build-macos-intel.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
     
     steps:
       - name: Download signed Windows portable zip
+        if: ${{ needs.sign-windows.result == 'success' }}
         uses: actions/download-artifact@v4
         with:
           name: ferrite-portable-windows-x64
 
       - name: Download signed Windows MSI
+        if: ${{ needs.sign-windows.result == 'success' }}
         uses: actions/download-artifact@v4
         with:
           name: ferrite-windows-msi
@@ -419,9 +431,24 @@ jobs:
           name: ferrite-macos-x64-dmg
 
       - name: Download signed PortableApps installer
+        if: ${{ needs.sign-windows.result == 'success' }}
         uses: actions/download-artifact@v4
         with:
           name: ferrite-portableapps
+
+      - name: Download unsigned Windows artifacts
+        if: ${{ needs.sign-windows.result != 'success' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: unsigned-windows-artifacts
+          path: unsigned-windows
+
+      - name: Stage unsigned Windows artifacts
+        if: ${{ needs.sign-windows.result != 'success' }}
+        run: |
+          cp unsigned-windows/ferrite-portable-windows-x64.zip .
+          cp unsigned-windows/ferrite-windows-x64.msi .
+          cp unsigned-windows/ferrite-portableapps.paf.exe .
 
       - name: Download unsigned Inno Setup installer
         uses: actions/download-artifact@v4
@@ -435,7 +462,7 @@ jobs:
           mv ferrite-portableapps.paf.exe "FerriteMDPortable_${VERSION}_English.paf.exe"
 
       - name: Create Release
-        uses: softprops/action-gh-release@v1
+        uses: softprops/action-gh-release@v2
         with:
           name: Ferrite ${{ github.ref_name }}
           draft: false
