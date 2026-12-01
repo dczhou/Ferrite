@@ -26,6 +26,7 @@ use crate::fonts::{
 use harfrust::{BufferFlags, FontRef as HarfFontRef, ShaperData, UnicodeBuffer};
 use krilla::text::{Font, KrillaGlyph};
 use std::sync::Arc;
+use unicode_segmentation::UnicodeSegmentation;
 
 // Bundled Inter (proportional)
 const INTER_REGULAR: &[u8] = include_bytes!("../../../assets/fonts/Inter-Regular.ttf");
@@ -173,6 +174,93 @@ impl FontFamily {
             FontStyle::BoldItalic => &self.bold_italic,
         }
     }
+}
+
+impl PdfFonts {
+    /// Width of `text` in PDF points, using the same font fallback selection
+    /// as [`split_text_runs`] / the PDF drawing path.
+    pub(crate) fn text_width(
+        &self,
+        text: &str,
+        style: FontStyle,
+        mono: bool,
+        font_size: f32,
+    ) -> f32 {
+        self.grapheme_widths(text, style, mono, font_size)
+            .into_iter()
+            .sum()
+    }
+
+    /// Per-grapheme widths for `text` in PDF points.
+    ///
+    /// The renderer uses these to split an unbreakable token (a long URL, a
+    /// CJK paragraph without spaces, …) at grapheme boundaries without
+    /// re-measuring progressively growing prefixes.
+    pub(crate) fn grapheme_widths(
+        &self,
+        text: &str,
+        style: FontStyle,
+        mono: bool,
+        font_size: f32,
+    ) -> Vec<f32> {
+        let family = if mono { &self.mono } else { &self.body };
+        let primary = family.pick_face(style);
+        let fallbacks = if matches!(style, FontStyle::Bold | FontStyle::BoldItalic)
+            && !self.cjk_bold.is_empty()
+        {
+            &self.cjk_bold
+        } else {
+            &self.cjk
+        };
+
+        let primary_face = ttf_parser::Face::parse(primary.bytes.as_slice(), primary.index).ok();
+        let fallback_faces: Vec<_> = fallbacks
+            .iter()
+            .map(|face| ttf_parser::Face::parse(face.bytes.as_slice(), face.index).ok())
+            .collect();
+
+        let mut widths = Vec::new();
+        for grapheme in text.graphemes(true) {
+            let mut width = 0.0;
+            for c in grapheme.chars() {
+                let mut advance = None;
+                if let Some(face) = primary_face.as_ref() {
+                    advance = glyph_advance(face, c, font_size);
+                }
+                if advance.is_none() {
+                    for face in fallback_faces.iter().flatten() {
+                        if let Some(value) = glyph_advance(face, c, font_size) {
+                            advance = Some(value);
+                            break;
+                        }
+                    }
+                }
+
+                width += advance.unwrap_or_else(|| {
+                    // Last-resort estimate if the font cannot be parsed.
+                    if c.is_ascii() {
+                        font_size * 0.5
+                    } else {
+                        font_size
+                    }
+                });
+            }
+            widths.push(width);
+        }
+        widths
+    }
+}
+
+/// Advance of one code point in PDF points, or `None` when the face has no
+/// glyph or exposes unusable units-per-em metadata.
+fn glyph_advance(face: &ttf_parser::Face<'_>, c: char, font_size: f32) -> Option<f32> {
+    let units_per_em = face.units_per_em() as f32;
+    if units_per_em <= 0.0 {
+        return None;
+    }
+    let glyph = face.glyph_index(c)?;
+    let advance = face.glyph_hor_advance(glyph)?;
+    Some(advance as f32 / units_per_em * font_size)
 }
 
 /// Fonts available to the PDF exporter.

@@ -5,6 +5,13 @@ All notable changes to Ferrite will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+#### PDF export and print preview
+- **Long paragraphs and CJK text overflowed the page** — Line wrapping previously treated every whitespace-delimited token as atomic and measured widths with a rough half-em estimate. Chinese/Japanese/Korean text (which has no spaces) was therefore drawn as one unbroken line, and long URLs, hashes, or table cells could also cross the right margin. Wrapping now measures real `hmtx` advances using the same font fallback chain as drawing, breaks CJK at character boundaries, splits over-long Latin tokens at grapheme boundaries, and fills each visual line before moving to the next.
+
 ## [0.3.2] - 2026-12-01
 
 ### Fixed

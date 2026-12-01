@@ -29,6 +29,7 @@ use krilla::paint::{Fill, FillRule, Stroke};
 use krilla::surface::Surface;
 use krilla::Document;
 use std::path::Path;
+use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthChar;
 
 use super::fonts::{load_pdf_fonts, split_text_runs, FontLoadError, FontStyle, PdfFonts};
@@ -707,11 +708,18 @@ impl<'a> Renderer<'a> {
             let mut wrapped: Vec<Vec<String>> = Vec::with_capacity(num_cols);
             for col in 0..num_cols {
                 let cell = cells.get(col).cloned().unwrap_or_default();
+                let style = if is_header {
+                    FontStyle::Bold
+                } else {
+                    FontStyle::Regular
+                };
                 let lines = wrap_plain_text(
                     &cell,
                     col_w - TABLE_CELL_PADDING * 2.0,
                     BODY_FONT_SIZE,
                     false,
+                    &self.fonts,
+                    style,
                 );
                 wrapped.push(lines);
             }
@@ -890,7 +898,7 @@ impl<'a> Renderer<'a> {
         }
         let max_width = self.content_width();
         let line_height = font_size * LINE_HEIGHT_FACTOR;
-        let lines = wrap_runs(runs, max_width, font_size);
+        let lines = wrap_runs(runs, max_width, font_size, &self.fonts);
         let body_color = self.theme.body;
 
         for line in lines {
@@ -899,7 +907,9 @@ impl<'a> Renderer<'a> {
             let mut x = self.margin_l;
             for run in line {
                 let color = run.color.unwrap_or(body_color);
-                let w = approx_text_width(&run.text, font_size, run.mono);
+                let w = self
+                    .fonts
+                    .text_width(&run.text, run.style, run.mono, font_size);
                 self.push_op(DrawOp::Text {
                     x,
                     y: baseline_y,
@@ -1083,9 +1093,11 @@ fn paint_horizontal_rule(
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Word‑wrapping helpers (approximate widths; see roadmap Phase 5)
+// Word‑wrapping helpers
 // ─────────────────────────────────────────────────────────────────────────────
 
+/// Rough width used only where fonts are unavailable (e.g. centring a page
+/// number before the replay pass). Layout uses [`PdfFonts::text_width`].
 fn approx_text_width(text: &str, font_size: f32, mono: bool) -> f32 {
     let factor = if mono { 0.6 } else { 0.5 };
     text.chars()
@@ -1102,77 +1114,96 @@ fn approx_text_width(text: &str, font_size: f32, mono: bool) -> f32 {
         .sum()
 }
 
-fn wrap_plain_text(text: &str, max_width: f32, font_size: f32, mono: bool) -> Vec<String> {
+fn wrap_plain_text(
+    text: &str,
+    max_width: f32,
+    font_size: f32,
+    mono: bool,
+    fonts: &PdfFonts,
+    style: FontStyle,
+) -> Vec<String> {
     if text.trim().is_empty() {
         return vec![String::new()];
     }
-    let mut lines: Vec<String> = Vec::new();
-    let mut current = String::new();
-    for word in text.split_whitespace() {
-        let candidate = if current.is_empty() {
-            word.to_string()
-        } else {
-            format!("{} {}", current, word)
-        };
-        if approx_text_width(&candidate, font_size, mono) <= max_width {
-            current = candidate;
-        } else {
-            if !current.is_empty() {
-                lines.push(std::mem::take(&mut current));
-            }
-            current = word.to_string();
-        }
-    }
-    if !current.is_empty() {
-        lines.push(current);
-    }
-    if lines.is_empty() {
-        lines.push(String::new());
-    }
-    lines
+    let run = InlineRun {
+        text: text.to_string(),
+        style,
+        mono,
+        color: None,
+        strike: false,
+        link: None,
+    };
+    wrap_runs(&[run], max_width, font_size, fonts)
+        .into_iter()
+        .map(|line| line.into_iter().map(|run| run.text).collect())
+        .collect()
 }
 
-fn wrap_runs(runs: &[InlineRun], max_width: f32, font_size: f32) -> Vec<Vec<InlineRun>> {
+fn wrap_runs(
+    runs: &[InlineRun],
+    max_width: f32,
+    font_size: f32,
+    fonts: &PdfFonts,
+) -> Vec<Vec<InlineRun>> {
     let mut lines: Vec<Vec<InlineRun>> = Vec::new();
     let mut current_line: Vec<InlineRun> = Vec::new();
     let mut current_width = 0.0_f32;
 
     for run in runs {
-        for token in tokenize_for_wrap(&run.text) {
-            let tok_w = approx_text_width(&token, font_size, run.mono);
-            if current_width + tok_w > max_width
-                && !current_line.is_empty()
-                && token.trim().is_empty()
-            {
-                lines.push(std::mem::take(&mut current_line));
-                current_width = 0.0;
-                continue;
-            }
-            if current_width + tok_w > max_width && !current_line.is_empty() {
-                lines.push(std::mem::take(&mut current_line));
-                current_width = 0.0;
-            }
-            if let Some(last) = current_line.last_mut() {
-                if last.style == run.style
-                    && last.mono == run.mono
-                    && last.color == run.color
-                    && last.strike == run.strike
-                    && last.link == run.link
-                {
-                    last.text.push_str(&token);
+        for raw_token in tokenize_for_wrap(&run.text) {
+            for token in split_break_units(&raw_token) {
+                if token.is_empty() {
+                    continue;
+                }
+                let tok_w = fonts.text_width(&token, run.style, run.mono, font_size);
+                let is_space = token.chars().all(char::is_whitespace);
+
+                if is_space {
+                    // Whitespace at the start of a visual line is the break we
+                    // just took; never draw it.
+                    if current_line.is_empty() {
+                        continue;
+                    }
+                    if current_width + tok_w <= max_width {
+                        push_run_text(&mut current_line, run, &token);
+                        current_width += tok_w;
+                    } else {
+                        lines.push(std::mem::take(&mut current_line));
+                        current_width = 0.0;
+                    }
+                    continue;
+                }
+
+                if current_width + tok_w <= max_width {
+                    push_run_text(&mut current_line, run, &token);
                     current_width += tok_w;
                     continue;
                 }
+
+                // The whole token does not fit. Break at the preceding space
+                // first; if the token is wider than a full line, it must be
+                // split at grapheme boundaries (long URLs, hashes).
+                if !current_line.is_empty() {
+                    lines.push(std::mem::take(&mut current_line));
+                    current_width = 0.0;
+                }
+
+                if tok_w <= max_width {
+                    push_run_text(&mut current_line, run, &token);
+                    current_width = tok_w;
+                    continue;
+                }
+
+                for piece in split_token_to_width(&token, max_width, font_size, run, fonts) {
+                    let piece_w = fonts.text_width(&piece, run.style, run.mono, font_size);
+                    if current_width > 0.0 && current_width + piece_w > max_width {
+                        lines.push(std::mem::take(&mut current_line));
+                        current_width = 0.0;
+                    }
+                    push_run_text(&mut current_line, run, &piece);
+                    current_width += piece_w;
+                }
             }
-            current_line.push(InlineRun {
-                text: token,
-                style: run.style,
-                mono: run.mono,
-                color: run.color,
-                strike: run.strike,
-                link: run.link.clone(),
-            });
-            current_width += tok_w;
         }
     }
 
@@ -1183,6 +1214,193 @@ fn wrap_runs(runs: &[InlineRun], max_width: f32, font_size: f32) -> Vec<Vec<Inli
         lines.push(Vec::new());
     }
     lines
+}
+
+/// Split a whitespace-delimited token into break units.
+///
+/// Latin words stay intact (they are only split if they do not fit on a whole
+/// line), while CJK text is split at (almost) every character, matching how
+/// browsers and word processors wrap Chinese/Japanese/Korean paragraphs.
+fn split_break_units(token: &str) -> Vec<String> {
+    if token.chars().all(char::is_whitespace) // whitespace-only token
+        || !token.chars().any(is_cjk_breakable)
+    {
+        return vec![token.to_string()];
+    }
+
+    let mut units: Vec<String> = Vec::new();
+    let mut latin = String::new();
+    let mut pending_open = String::new();
+
+    for grapheme in token.graphemes(true) {
+        let Some(c) = grapheme.chars().next() else {
+            continue;
+        };
+        if is_cjk_breakable(c) {
+            if !latin.is_empty() {
+                let mut unit = std::mem::take(&mut pending_open);
+                unit.push_str(&latin);
+                latin.clear();
+                units.push(unit);
+            }
+            if is_closing_punctuation(c) {
+                if let Some(last) = units.last_mut() {
+                    last.push_str(grapheme);
+                } else {
+                    let mut unit = std::mem::take(&mut pending_open);
+                    unit.push_str(grapheme);
+                    units.push(unit);
+                }
+            } else if is_opening_punctuation(c) {
+                pending_open.push_str(grapheme);
+            } else {
+                let mut unit = std::mem::take(&mut pending_open);
+                unit.push_str(grapheme);
+                units.push(unit);
+            }
+        } else {
+            if !pending_open.is_empty() {
+                latin.push_str(&std::mem::take(&mut pending_open));
+            }
+            latin.push_str(grapheme);
+        }
+    }
+
+    if !latin.is_empty() {
+        let mut unit = std::mem::take(&mut pending_open);
+        unit.push_str(&latin);
+        units.push(unit);
+    }
+    if !pending_open.is_empty() {
+        units.push(pending_open);
+    }
+    if units.is_empty() {
+        units.push(token.to_string());
+    }
+    units
+}
+
+/// Characters that allow a line break before/after them without waiting for a
+/// space: Han, kana, Hangul, CJK punctuation, and full-width forms.
+fn is_cjk_breakable(c: char) -> bool {
+    matches!(
+        c as u32,
+        0x1100..=0x11FF
+            | 0x2E80..=0x2EFF
+            | 0x3000..=0x303F
+            | 0x3040..=0x30FF
+            | 0x3130..=0x318F
+            | 0x31C0..=0x31EF
+            | 0x3400..=0x4DBF
+            | 0x4E00..=0x9FFF
+            | 0xA960..=0xA97F
+            | 0xAC00..=0xD7AF
+            | 0xF900..=0xFAFF
+            | 0xFE30..=0xFE4F
+            | 0xFF00..=0xFFEF
+            | 0x20000..=0x3FFFF
+    )
+}
+
+/// Opening CJK punctuation that must not end a line.
+fn is_opening_punctuation(c: char) -> bool {
+    matches!(
+        c,
+        '（' | '【' | '《' | '「' | '『' | '〈' | '〔' | '［' | '｛' | '〘' | '〚'
+    )
+}
+
+/// Append `text` to the last run when its style matches, otherwise start a
+/// new run. Keeps inline formatting intact across line breaks.
+fn push_run_text(line: &mut Vec<InlineRun>, template: &InlineRun, text: &str) {
+    if text.is_empty() {
+        return;
+    }
+    if let Some(last) = line.last_mut() {
+        if last.style == template.style
+            && last.mono == template.mono
+            && last.color == template.color
+            && last.strike == template.strike
+            && last.link == template.link
+        {
+            last.text.push_str(text);
+            return;
+        }
+    }
+    line.push(InlineRun {
+        text: text.to_string(),
+        style: template.style,
+        mono: template.mono,
+        color: template.color,
+        strike: template.strike,
+        link: template.link.clone(),
+    });
+}
+
+/// Split a token that is wider than one line at grapheme boundaries.
+///
+/// Closing CJK punctuation is kept on the previous line instead of starting a
+/// new one, which is the common typographic rule (禁则処理).
+fn split_token_to_width(
+    token: &str,
+    max_width: f32,
+    font_size: f32,
+    run: &InlineRun,
+    fonts: &PdfFonts,
+) -> Vec<String> {
+    let widths = fonts.grapheme_widths(token, run.style, run.mono, font_size);
+    let mut pieces = Vec::new();
+    let mut current = String::new();
+    let mut current_width = 0.0;
+
+    for (grapheme, grapheme_width) in token.graphemes(true).zip(widths) {
+        let next_is_closing = grapheme.chars().next().is_some_and(is_closing_punctuation);
+        if current_width > 0.0 && current_width + grapheme_width > max_width && !next_is_closing {
+            pieces.push(std::mem::take(&mut current));
+            current_width = 0.0;
+        }
+        current.push_str(grapheme);
+        current_width += grapheme_width;
+    }
+
+    if !current.is_empty() {
+        pieces.push(current);
+    }
+    if pieces.is_empty() {
+        pieces.push(token.to_string());
+    }
+    pieces
+}
+
+/// Punctuation that should not be pushed to the start of a visual line.
+fn is_closing_punctuation(c: char) -> bool {
+    matches!(
+        c,
+        '，' | '。'
+            | '！'
+            | '？'
+            | '；'
+            | '：'
+            | '、'
+            | '）'
+            | '】'
+            | '》'
+            | '」'
+            | '』'
+            | '〉'
+            | '〕'
+            | '］'
+            | '｝'
+            | ','
+            | '.'
+            | '!'
+            | '?'
+            | ';'
+            | ':'
+            | ')'
+            | ']'
+            | '}'
+    )
 }
 
 fn tokenize_for_wrap(text: &str) -> Vec<String> {
@@ -1215,6 +1433,7 @@ fn is_near_white(c: rgb::Color) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::export::pdf::fonts::load_bundled_fonts;
 
     #[test]
     fn render_minimal_document() {
@@ -1246,14 +1465,57 @@ mod tests {
     }
 
     #[test]
-    fn wrap_plain_text_handles_long_word() {
-        let lines = wrap_plain_text("supercalifragilisticexpialidocious", 50.0, 11.0, false);
-        assert_eq!(lines.len(), 1);
+    fn wrap_plain_text_splits_long_word() {
+        let fonts = load_bundled_fonts().expect("bundled fonts must load");
+        let lines = wrap_plain_text(
+            "supercalifragilisticexpialidocious",
+            50.0,
+            11.0,
+            false,
+            &fonts,
+            FontStyle::Regular,
+        );
+        assert!(lines.len() > 1, "long word must be split: {lines:?}");
+        for line in &lines {
+            assert!(
+                fonts.text_width(line, FontStyle::Regular, false, 11.0) <= 51.0,
+                "line overflows: {line:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn wrap_plain_text_wraps_cjk_without_spaces() {
+        let fonts = load_bundled_fonts().expect("bundled fonts must load");
+        let text = "这是一段没有任何空格的中文长文本，用于验证导出 PDF 时能够自动换行。".repeat(20);
+        let lines = wrap_plain_text(&text, 120.0, 11.0, false, &fonts, FontStyle::Regular);
+        assert!(lines.len() > 1, "CJK text must wrap");
+        assert!(
+            lines
+                .iter()
+                .any(|line| fonts.text_width(line, FontStyle::Regular, false, 11.0) > 100.0),
+            "CJK lines must fill the available width instead of breaking at arbitrary token boundaries: {lines:?}"
+        );
+        for line in &lines {
+            assert!(
+                fonts.text_width(line, FontStyle::Regular, false, 11.0) <= 132.0,
+                "CJK line overflowed by more than one character: {line:?}"
+            );
+        }
     }
 
     #[test]
     fn tokenize_alternates_words_and_spaces() {
         let tokens = tokenize_for_wrap("hello world  foo");
         assert_eq!(tokens, vec!["hello", " ", "world", "  ", "foo"]);
+    }
+
+    #[test]
+    fn break_units_keep_cjk_punctuation_with_previous_unit() {
+        assert_eq!(
+            split_break_units("你好，world！"),
+            vec!["你", "好，", "world！"]
+        );
+        assert_eq!(split_break_units("（中文）"), vec!["（中", "文）"]);
     }
 }

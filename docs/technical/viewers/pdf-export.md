@@ -104,9 +104,10 @@ design doc roadmap:
 - **Bidi reordering / shaping** for RTL scripts is not applied — Latin /
   CJK in the bundled fonts will render correctly, but Arabic / Hebrew may
   render LTR.
-- **Text wrapping** uses approximate per-character widths (0.5 × font size
-  for Inter, 0.6 × for JetBrains Mono). Real shaping via rustybuzz is
-  planned.
+- **Text wrapping** measures real `hmtx` advances through the same font
+  fallback chain used for drawing. CJK text breaks at character boundaries;
+  long URLs/hashes and table cells are split at grapheme boundaries when a
+  single token cannot fit on a line.
 - **Multi-page block quotes** only get the left bar drawn correctly when
   start and end fit on the same page (the renderer estimates intermediate
   pages).
