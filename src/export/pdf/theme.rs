@@ -138,4 +138,22 @@ mod tests {
         assert!(alt.red() > 235 && alt.red() < 255, "alt row: {alt:?}");
         assert_ne!((alt.red(), alt.green(), alt.blue()), (255, 255, 255));
     }
+
+    #[test]
+    fn dark_theme_keeps_readable_table_colors() {
+        let theme = PdfTheme::from_theme_colors(&ThemeColors::dark());
+        // White bold header text needs a dark band in every palette.
+        let header = theme.table_header_bg;
+        assert!(
+            header.red() < 100 && header.green() < 100 && header.blue() < 100,
+            "header band: {header:?}"
+        );
+        // The stripe must be visible against the dark page, i.e. lighter.
+        let alt = theme.table_row_alt_bg;
+        let bg = theme.background.expect("dark theme has a page background");
+        assert!(
+            alt.red() > bg.red() && alt.green() > bg.green() && alt.blue() > bg.blue(),
+            "stripe {alt:?} must be lighter than the page {bg:?}"
+        );
+    }
 }
