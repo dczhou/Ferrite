@@ -23,5 +23,10 @@
     <msi-file path="ferrite-windows-x64.msi">
       <authenticode-sign />
     </msi-file>
+
+    <!-- PortableApps.com installer (NSIS self-extracting executable) -->
+    <pe-file path="ferrite-portableapps.paf.exe">
+      <authenticode-sign />
+    </pe-file>
   </zip-file>
 </artifact-configuration>

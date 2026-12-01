@@ -67,8 +67,11 @@ Defines the structure of artifacts to sign:
       <pe-file path="ferrite.exe" />
     </zip-file>
     <msi-file path="ferrite-windows-x64.msi">
-      <pe-file path="ferrite.exe" />
+      <authenticode-sign />
     </msi-file>
+    <pe-file path="ferrite-portableapps.paf.exe">
+      <authenticode-sign />
+    </pe-file>
   </zip-file>
 </artifact-configuration>
 ```
@@ -143,7 +146,45 @@ The account-side steps (application, legal acceptance, MFA, API token creation,
 and production-certificate review) must be completed by the repository owner;
 they cannot be performed by a coding agent on the owner's behalf.
 
+### Configure from the GitHub CLI
+
+After SignPath provides the organization ID and a submitter API token, the
+repository side can be configured with:
+
+```bash
+gh variable set SIGNPATH_ENABLED --body true -R dczhou/Ferrite
+gh secret set SIGNPATH_ORGANIZATION_ID -R dczhou/Ferrite
+gh secret set SIGNPATH_API_TOKEN -R dczhou/Ferrite
+```
+
+`gh secret set` reads the value from a prompt or standard input, so the token
+does not need to appear in shell history. Add the two optional slug variables
+only if the SignPath project/policy names differ from the defaults:
+
+```bash
+gh variable set SIGNPATH_PROJECT_SLUG --body your-project -R dczhou/Ferrite
+gh variable set SIGNPATH_SIGNING_POLICY_SLUG --body release-signing -R dczhou/Ferrite
+```
+
 ## SignPath Dashboard Setup
+
+### 0. Apply to SignPath Foundation (owner only)
+
+Apply at [signpath.org](https://signpath.org/) (the application button links to
+the SignPath Foundation form). The project must be a public, maintained
+open-source project under an OSI-approved license, with no proprietary
+components or commercial dual-licensing. Ferrite is MIT-licensed and meets the
+source-availability requirements, but SignPath reviews the actual released
+packages and the project's maintenance record.
+
+This step needs the repository owner's identity, email, and acceptance of
+SignPath's terms. It cannot be completed by a coding agent. Approval and the
+production-certificate review can take several days; the self-signed test
+certificate is available immediately after the project is created.
+
+For a fork, apply with the fork's repository URL and explain the relationship to
+the upstream project. Do not reuse the upstream organization's token without
+SignPath's confirmation that the fork is covered.
 
 ### 1. Organization Setup
 
