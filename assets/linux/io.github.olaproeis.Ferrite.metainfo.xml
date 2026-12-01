@@ -68,6 +68,17 @@
   <content_rating type="oars-1.1" />
 
   <releases>
+    <release version="0.3.3" date="2026-12-02">
+      <description>
+        <p>PDF export and print preview now wrap long paragraphs and CJK text to the page width.</p>
+        <ul>
+          <li>Chinese, Japanese, and Korean text breaks at character boundaries and fills each line</li>
+          <li>Long URLs, hashes, and other unbroken tokens are split at grapheme boundaries</li>
+          <li>Line widths are measured from real font metrics with the same CJK fallback chain used for drawing</li>
+          <li>Table cells use the same wrapping path</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.3.2" date="2026-12-01">
       <description>
         <p>PDF export and print preview now render Chinese, Japanese, and Korean text with system CJK fonts.</p>

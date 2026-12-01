@@ -5,7 +5,7 @@ All notable changes to Ferrite will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.3.3] - 2026-12-02
 
 ### Fixed
 
@@ -1217,6 +1217,7 @@ Complete ground-up reimplementation of the text editor:
 
 ## Version History
 
+- **0.3.3** - PDF/print-preview line wrapping for CJK, long URLs, and table cells; real font-metric measurement. See [0.3.3](#033---2026-12-02).
 - **0.3.2** - PDF/print-preview CJK fallback fonts, correct regional `.ttc` faces, bold CJK headings, and full-width text measurement. See [0.3.2](#032---2026-12-01).
 - **0.3.1** - YouTube embeds, multi-window, Mermaid second wave, CSV cell editing, GitHub HTML subset, search-first Settings, spellcheck, preview lock, CRLF preservation, rendered arrow navigation, and the Linux QA close-out. See [0.3.1](#031---2026-11-11).
 - **0.3.0** - eframe/egui 0.34.2, PDF and themed HTML export, executable code blocks, rendered edit session, split-view scroll sync, accent color, Mermaid first wave, Phosphor icons, session recovery, quick notes
@@ -1234,6 +1235,7 @@ Complete ground-up reimplementation of the text editor:
 - **0.2.0** - Major feature release (Split View, Mermaid, Minimap, Git integration, and more)
 - **0.1.0** - Initial public release
 
+[0.3.3]: https://github.com/dczhou/Ferrite/releases/tag/v0.3.3
 [0.3.2]: https://github.com/dczhou/Ferrite/releases/tag/v0.3.2
 [0.3.1]: https://github.com/OlaProeis/Ferrite/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/OlaProeis/Ferrite/compare/v0.2.9...v0.3.0
