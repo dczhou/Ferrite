@@ -91,6 +91,58 @@ Add these secrets to your GitHub repository:
 | `SIGNPATH_API_TOKEN` | API token from SignPath dashboard (user with submitter permissions) |
 | `SIGNPATH_ORGANIZATION_ID` | Your SignPath organization ID |
 
+Signing is optional. The release workflow reads a repository **variable**
+named `SIGNPATH_ENABLED`:
+
+- unset / any value other than `true`: the `sign-windows` job is skipped and
+  the unsigned Windows artifacts from `build-windows` are published instead;
+- `true`: SignPath signs the Windows artifacts before the release is created.
+
+The project slug and signing policy default to `Ferrite` and
+`release-signing`. Override them with the optional repository variables
+`SIGNPATH_PROJECT_SLUG` and `SIGNPATH_SIGNING_POLICY_SLUG` if your SignPath
+project uses different names.
+
+> **Fork note:** the upstream SignPath organization and GitHub App installation
+> belong to `OlaProeis/Ferrite`. A fork cannot reuse the upstream
+> `SIGNPATH_API_TOKEN`; it needs its own SignPath project, GitHub App
+> installation, and trusted-build link. Until that exists, use the unsigned
+> Windows workflow described below.
+
+## Unsigned Windows Build
+
+`.github/workflows/windows-unsigned.yml` is a manual GitHub Actions workflow. It
+builds the portable ZIP, MSI, Inno Setup installer, and PortableApps package
+without SignPath, then attaches them to an existing release:
+
+1. Open **Actions → Windows Unsigned Build → Run workflow**.
+2. Enter the existing release tag (for example `v0.3.2`).
+3. Keep **Attach the built artifacts to the GitHub release** enabled.
+
+The resulting binaries are not Authenticode-signed, so Windows SmartScreen will
+show an "unknown publisher" warning. Do not present them as signed builds.
+
+## Fork Setup (Repository Side)
+
+Once the SignPath Foundation application is approved and the fork's SignPath
+project is configured:
+
+1. Create a repository variable `SIGNPATH_ENABLED` with value `true`
+   (**Settings → Secrets and variables → Actions → Variables**).
+2. Add `SIGNPATH_API_TOKEN` and `SIGNPATH_ORGANIZATION_ID` as repository
+   secrets (**Settings → Secrets and variables → Actions → Secrets**).
+3. If the SignPath project/policy is not named `Ferrite` /
+   `release-signing`, add `SIGNPATH_PROJECT_SLUG` and
+   `SIGNPATH_SIGNING_POLICY_SLUG` variables.
+4. Install the SignPath GitHub App on the fork and link
+   `dczhou/Ferrite` to the trusted build system.
+5. Run the release workflow on a tag and verify the artifacts show a valid
+   Authenticode signature (`Get-AuthenticodeSignature` in PowerShell).
+
+The account-side steps (application, legal acceptance, MFA, API token creation,
+and production-certificate review) must be completed by the repository owner;
+they cannot be performed by a coding agent on the owner's behalf.
+
 ## SignPath Dashboard Setup
 
 ### 1. Organization Setup
