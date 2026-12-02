@@ -132,6 +132,9 @@ tab:
 print_preview:
   tab_title: '%{file} - Printimise eelvaade'
   untitled: Nimeta fail - Printimise eelvaade
+  print: Prindi
+  print_tooltip: Ava printimiseks süsteemi vaike-PDF-rakenduses
+  print_failed: "PDF-i avamine ebaõnnestus: %{error}"
 menu:
   file:
     label: Fail

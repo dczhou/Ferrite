@@ -9,7 +9,8 @@ In-app paginated preview of Markdown as PDF using the **same** pipeline as **[PD
 | Ribbon | `Export → 🖨 Print preview…` (Markdown ribbon only) |
 | Shortcut | Default **Ctrl/Cmd + Alt + P** (`ShortcutCommand::PrintPreview`) |
 | Command palette | **Print preview** |
-| i18n | `menu.file.print_preview`, `ribbon.print_preview`, `shortcuts.commands.print_preview`, `print_preview.tab_title` / `untitled` |
+| Bottom bar | **Print** button to the left of the page navigation buttons (`◀ 1 / N ▶`), opening the temp PDF with the OS default PDF application (`open::that_detached`) |
+| i18n | `menu.file.print_preview`, `ribbon.print_preview`, `shortcuts.commands.print_preview`, `print_preview.tab_title` / `untitled` / `print` / `print_tooltip` / `print_failed` |
 
 ## Implementation
 

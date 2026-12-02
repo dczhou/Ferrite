@@ -876,17 +876,31 @@ fn load_system_font_face_with_properties(
     properties: &Properties,
 ) -> Option<SystemFontFace> {
     let source = SystemSource::new();
+    let wants_bold = properties.weight.0 >= 600.0;
+    let mut fallback: Option<SystemFontFace> = None;
+
     for family in families {
         info!("Attempting to load system font: {}", family);
         if let Ok(handle) =
             source.select_best_match(&[FamilyName::Title((*family).to_string())], properties)
         {
             if let Some(face) = system_font_face_from_handle(handle) {
-                return Some(face);
+                if !wants_bold {
+                    return Some(face);
+                }
+                let is_true_bold = ttf_parser::Face::parse(face.bytes.as_slice(), face.index)
+                    .ok()
+                    .is_some_and(|f| f.is_bold() || f.weight().to_number() >= 600);
+                if is_true_bold {
+                    return Some(face);
+                }
+                if fallback.is_none() {
+                    fallback = Some(face);
+                }
             }
         }
     }
-    None
+    fallback
 }
 
 /// Attempt to load a specific system font from a list of candidates.
