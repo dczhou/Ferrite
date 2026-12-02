@@ -156,6 +156,23 @@ trusted certificate replaces the self-signed one; the self-signed steps become
 redundant but keep working (artifacts would be dual-signed, last signature
 wins on Windows).
 
+Verify a downloaded artifact without Windows (needs `osslsigncode`):
+
+```bash
+osslsigncode verify -in ferrite-windows-x64-setup.exe
+# expected: digests match, RFC3161 timestamp chains to DigiCert Trusted Root G4,
+# and the chain check only fails on "self-signed certificate"
+
+# add the Ferrite certificate to the trust bundle to see the chain pass:
+cat /etc/ssl/certs/ca-certificates.crt ferrite-code-signing.pem > /tmp/ca.crt
+osslsigncode verify -in ferrite-windows-x64-setup.exe -CAfile /tmp/ca.crt
+# expected: "Signature verification: ok" / "Succeeded"
+```
+
+The `release` job checks out the repository before uploading, because the
+certificate asset lives in `assets/windows/` rather than in a downloaded
+workflow artifact (v0.3.5 had to have it attached by hand).
+
 ### SignPath FreeTrial details
 
 The `dczhou/Ferrite` SignPath organization is set up, but it is still on the
