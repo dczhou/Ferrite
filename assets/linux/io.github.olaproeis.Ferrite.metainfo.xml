@@ -68,6 +68,16 @@
   <content_rating type="oars-1.1" />
 
   <releases>
+    <release version="0.3.5" date="2026-12-02">
+      <description>
+        <p>Windows release artifacts are now Authenticode-signed in CI.</p>
+        <ul>
+          <li>The application executable, MSI, Inno Setup installer, and PortableApps package are signed with a self-signed certificate</li>
+          <li>The public certificate ships with each release as ferrite-code-signing.cer</li>
+          <li>Signing does not yet establish SmartScreen reputation; a publicly trusted certificate is pending</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.3.4" date="2026-12-02">
       <description>
         <p>Table backgrounds in PDF export and print preview are now drawn correctly.</p>

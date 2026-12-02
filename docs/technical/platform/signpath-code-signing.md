@@ -122,6 +122,42 @@ your SignPath project uses different names.
 
 ## Current Status (2026-12-02)
 
+### Self-signed signing is active (v0.3.5+)
+
+SignPath Foundation approval is still pending, so the release workflow signs
+the Windows artifacts itself with a **self-signed** certificate:
+
+| Item | Value |
+|------|-------|
+| Subject | `CN=Ferrite Open Source, O=Ferrite, C=CN` |
+| Algorithm | RSA-3072 / SHA-256 |
+| Validity | 2026-12-02 → 2036-11-29 |
+| SHA-256 fingerprint | `70:0C:C2:E4:42:EE:2E:A9:3C:7F:C4:84:D1:00:89:00:E0:D4:0B:C3:D4:75:EA:2A:FB:66:82:0A:05:E6:B5:27` |
+| Public cert in repo | `assets/windows/ferrite-code-signing.cer` (also attached to each release) |
+| Secrets | `WINDOWS_SIGNING_PFX_BASE64`, `WINDOWS_SIGNING_PFX_PASSWORD` |
+
+`build-windows` signs `target\release\ferrite.exe` **before** the portable ZIP
+is created, then signs the MSI, the Inno Setup installer, and the PAF package,
+and finally fails the job if any artifact has no signer. Timestamps come from
+`http://timestamp.digicert.com` so signatures stay verifiable after expiry.
+
+The private key lives only in the repository secret and in the maintainer's
+`~/.config/ferrite-signing/` directory (mode 0600); it is never committed.
+
+A self-signed certificate does **not** establish SmartScreen reputation —
+Windows keeps showing "Unknown publisher" until the `.cer` is imported into
+*Trusted Root Certification Authorities* (or Microsoft picks up reputation for
+a publicly trusted certificate). What it does provide is a verifiable
+signature, an unmodified-binary guarantee, and a stable thumbprint that package
+managers and users can pin.
+
+When SignPath Foundation is approved, set `SIGNPATH_ENABLED=true` and the
+trusted certificate replaces the self-signed one; the self-signed steps become
+redundant but keep working (artifacts would be dual-signed, last signature
+wins on Windows).
+
+### SignPath FreeTrial details
+
 The `dczhou/Ferrite` SignPath organization is set up, but it is still on the
 **FreeTrial** subscription:
 

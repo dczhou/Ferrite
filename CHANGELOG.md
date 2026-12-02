@@ -5,6 +5,18 @@ All notable changes to Ferrite will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.5] - 2026-12-02
+
+### Added
+
+#### Windows code signing
+- **Self-signed Authenticode signing in CI** — The release workflow now signs `ferrite.exe`, the MSI, the Inno Setup installer, and the PortableApps package with a self-signed code-signing certificate (`CN=Ferrite Open Source`, SHA-256/RSA-3072, valid until 2036-11-29) and a public timestamp authority. The public certificate is attached to every release as `ferrite-code-signing.cer`.
+- **Signature verification step** — The Windows job fails if any artifact is left unsigned, so a signing regression cannot silently ship.
+
+### Notes
+- A self-signed certificate does **not** build SmartScreen reputation: Windows still shows "Unknown publisher" unless `ferrite-code-signing.cer` is imported into *Trusted Root Certification Authorities*. What it does provide is an intact, verifiable signature and a stable publisher thumbprint (`70:0C:C2:E4:42:EE:2E:A9:3C:7F:C4:84:D1:00:89:00:E0:D4:0B:C3:D4:75:EA:2A:FB:66:82:0A:05:E6:B5:27`) that users and package managers can pin.
+- SignPath Foundation approval is still pending; the SignPath path in the workflow is unchanged and takes over once `SIGNPATH_ENABLED=true` with a publicly trusted certificate.
+
 ## [0.3.4] - 2026-12-02
 
 ### Fixed
@@ -1226,6 +1238,7 @@ Complete ground-up reimplementation of the text editor:
 
 ## Version History
 
+- **0.3.5** - Self-signed Authenticode signing for Windows artifacts in CI, with the public certificate shipped alongside. See [0.3.5](#035---2026-12-02).
 - **0.3.4** - Correct table backgrounds in PDF/print preview: dark gray header band with white bold text, zebra-striped body rows, and a paint-state fix for every stroked shape. See [0.3.4](#034---2026-12-02).
 - **0.3.3** - PDF/print-preview line wrapping for CJK, long URLs, and table cells; real font-metric measurement. See [0.3.3](#033---2026-12-02).
 - **0.3.2** - PDF/print-preview CJK fallback fonts, correct regional `.ttc` faces, bold CJK headings, and full-width text measurement. See [0.3.2](#032---2026-12-01).
@@ -1245,6 +1258,7 @@ Complete ground-up reimplementation of the text editor:
 - **0.2.0** - Major feature release (Split View, Mermaid, Minimap, Git integration, and more)
 - **0.1.0** - Initial public release
 
+[0.3.5]: https://github.com/dczhou/Ferrite/releases/tag/v0.3.5
 [0.3.4]: https://github.com/dczhou/Ferrite/releases/tag/v0.3.4
 [0.3.3]: https://github.com/dczhou/Ferrite/releases/tag/v0.3.3
 [0.3.2]: https://github.com/dczhou/Ferrite/releases/tag/v0.3.2

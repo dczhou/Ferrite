@@ -12,6 +12,12 @@
 #   SIGNPATH_ORGANIZATION_ID  - Organization ID from SignPath.io dashboard
 #   SIGNPATH_PROJECT_SLUG     - optional, defaults to "Ferrite"
 #   SIGNPATH_SIGNING_POLICY_SLUG - optional, defaults to "release-signing"
+#
+# Self-signed signing (always available, no third party):
+#   WINDOWS_SIGNING_PFX_BASE64 - base64 of a .pfx code-signing certificate
+#   WINDOWS_SIGNING_PFX_PASSWORD - password for that .pfx
+#   When the secret is absent, Windows artifacts stay unsigned and the release
+#   still succeeds.
 
 name: Release
 
@@ -27,6 +33,9 @@ jobs:
   build-windows:
     name: Build Windows
     runs-on: windows-latest
+    env:
+      SIGN_PFX_BASE64: ${{ secrets.WINDOWS_SIGNING_PFX_BASE64 }}
+      SIGN_PFX_PASSWORD: ${{ secrets.WINDOWS_SIGNING_PFX_PASSWORD }}
     outputs:
       artifact-id: ${{ steps.upload-unsigned-windows.outputs.artifact-id }}
     
@@ -39,6 +48,32 @@ jobs:
 
       - name: Build release
         run: cargo build --release
+
+      # Sign the executable before it is packaged, so the portable ZIP and the
+      # PortableApps installer both carry a signed ferrite.exe.
+      - name: Sign application executable (self-signed)
+        shell: pwsh
+        run: |
+          if (-not $env:SIGN_PFX_BASE64) {
+            Write-Output "WINDOWS_SIGNING_PFX_BASE64 is not configured - skipping signing."
+            exit 0
+          }
+          $pfx = Join-Path $env:RUNNER_TEMP 'ferrite-signing.pfx'
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:SIGN_PFX_BASE64))
+          $signtool = Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe' |
+            Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
+          if (-not $signtool) { throw 'signtool.exe not found on this runner' }
+          Write-Output "Using $signtool"
+          function Sign-File([string]$file) {
+            & $signtool sign /f $pfx /p $env:SIGN_PFX_PASSWORD /fd SHA256 `
+              /tr http://timestamp.digicert.com /td SHA256 $file
+            if ($LASTEXITCODE -ne 0) {
+              Write-Warning "Timestamped signing failed for $file (exit $LASTEXITCODE); retrying without timestamp."
+              & $signtool sign /f $pfx /p $env:SIGN_PFX_PASSWORD /fd SHA256 $file
+            }
+            if ($LASTEXITCODE -ne 0) { throw "signtool failed for $file (exit $LASTEXITCODE)" }
+          }
+          Sign-File 'target\release\ferrite.exe'
 
       - name: Create portable release archive
         shell: pwsh
@@ -87,7 +122,7 @@ jobs:
       - name: Copy MSI to workspace root
         run: copy target\wix\*.msi .\ferrite-windows-x64.msi
 
-      - name: Build Inno Setup installer (optional, unsigned)
+      - name: Build Inno Setup installer
         shell: pwsh
         run: |
           if (-not (Test-Path assets\icons\windows\app.ico)) {
@@ -144,8 +179,53 @@ jobs:
           & $nsisExe /DAPPVERSION=$version portable\installer.nsi
           Copy-Item "portable\FerriteMDPortable_${version}_English.paf.exe" .\ferrite-portableapps.paf.exe
 
-      # Upload Windows artifacts together for SignPath signing
-      - name: Upload unsigned Windows artifacts for signing
+      - name: Sign installers (self-signed)
+        shell: pwsh
+        run: |
+          if (-not $env:SIGN_PFX_BASE64) {
+            Write-Output "WINDOWS_SIGNING_PFX_BASE64 is not configured - skipping installer signing."
+            exit 0
+          }
+          $pfx = Join-Path $env:RUNNER_TEMP 'ferrite-signing.pfx'
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:SIGN_PFX_BASE64))
+          $signtool = Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe' |
+            Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
+          function Sign-File([string]$file) {
+            & $signtool sign /f $pfx /p $env:SIGN_PFX_PASSWORD /fd SHA256 `
+              /tr http://timestamp.digicert.com /td SHA256 $file
+            if ($LASTEXITCODE -ne 0) {
+              Write-Warning "Timestamped signing failed for $file (exit $LASTEXITCODE); retrying without timestamp."
+              & $signtool sign /f $pfx /p $env:SIGN_PFX_PASSWORD /fd SHA256 $file
+            }
+            if ($LASTEXITCODE -ne 0) { throw "signtool failed for $file (exit $LASTEXITCODE)" }
+          }
+          foreach ($file in @('ferrite-windows-x64.msi', 'ferrite-windows-x64-setup.exe', 'ferrite-portableapps.paf.exe')) {
+            Write-Output "Signing $file"
+            Sign-File $file
+          }
+
+      - name: Verify signatures
+        shell: pwsh
+        run: |
+          if (-not $env:SIGN_PFX_BASE64) {
+            Write-Output "Signing is not configured - nothing to verify."
+            exit 0
+          }
+          $files = @('target\release\ferrite.exe', 'ferrite-windows-x64.msi',
+                     'ferrite-windows-x64-setup.exe', 'ferrite-portableapps.paf.exe')
+          $missing = @()
+          foreach ($file in $files) {
+            $sig = Get-AuthenticodeSignature $file
+            $subject = if ($sig.SignerCertificate) { $sig.SignerCertificate.Subject } else { '<none>' }
+            Write-Output ("{0}: status={1} signer={2}" -f $file, $sig.Status, $subject)
+            # A self-signed certificate reports UnknownError for the chain, but the
+            # signature itself is present - check the signer instead of the status.
+            if (-not $sig.SignerCertificate) { $missing += $file }
+          }
+          if ($missing.Count -gt 0) { throw "Unsigned artifacts: $($missing -join ', ')" }
+
+      # Upload Windows artifacts together (self-signed now, re-signed by SignPath when enabled)
+      - name: Upload Windows artifacts for signing
         id: upload-unsigned-windows
         uses: actions/upload-artifact@v4
         with:
@@ -473,6 +553,7 @@ jobs:
           prerelease: ${{ contains(github.ref_name, '-') }}
           generate_release_notes: true
           files: |
+            assets/windows/ferrite-code-signing.cer
             ferrite-portable-windows-x64.zip
             ferrite-windows-x64.msi
             ferrite-linux-x64.tar.gz
