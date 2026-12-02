@@ -465,6 +465,11 @@ jobs:
       contents: write
     
     steps:
+      # Needed so repository files listed in `files:` below (the public signing
+      # certificate) exist in the workspace; downloaded artifacts live at the root.
+      - name: Checkout
+        uses: actions/checkout@v4
+
       - name: Download signed Windows portable zip
         if: ${{ needs.sign-windows.result == 'success' }}
         uses: actions/download-artifact@v4
