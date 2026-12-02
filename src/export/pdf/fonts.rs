@@ -61,6 +61,16 @@ pub(crate) struct PdfFace {
     pub font: Font,
     bytes: Arc<Vec<u8>>,
     index: u32,
+    /// Whether the underlying font face itself carries a bold/semibold weight.
+    /// Regular-weight fallback faces have `is_bold == false` so the renderer
+    /// can apply synthetic bold stroke when `FontStyle::Bold` is requested.
+    pub is_bold: bool,
+}
+
+fn face_is_bold(bytes: &[u8], index: u32) -> bool {
+    ttf_parser::Face::parse(bytes, index)
+        .ok()
+        .is_some_and(|face| face.is_bold() || face.weight().to_number() >= 600)
 }
 
 impl PdfFace {
@@ -69,18 +79,26 @@ impl PdfFace {
         index: u32,
         name: &'static str,
     ) -> Result<Self, FontLoadError> {
+        let is_bold = face_is_bold(bytes, index);
         let bytes: Arc<Vec<u8>> = Arc::new(bytes.to_vec());
         let font =
             Font::new(Arc::clone(&bytes).into(), index).ok_or(FontLoadError::Invalid(name))?;
-        Ok(Self { font, bytes, index })
+        Ok(Self {
+            font,
+            bytes,
+            index,
+            is_bold,
+        })
     }
 
     fn from_system(face: SystemFontFace) -> Option<Self> {
+        let is_bold = face_is_bold(face.bytes.as_slice(), face.index);
         let font = Font::new(Arc::clone(&face.bytes).into(), face.index)?;
         Some(Self {
             font,
             bytes: face.bytes,
             index: face.index,
+            is_bold,
         })
     }
 

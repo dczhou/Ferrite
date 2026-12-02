@@ -5,6 +5,9 @@
 print_preview:
   tab_title: "%{file} — Print preview"
   untitled: "Untitled — Print preview"
+  print: "Print"
+  print_tooltip: "Open in system default PDF application to print"
+  print_failed: "Failed to open PDF: %{error}"
 
 # Application metadata
 app:

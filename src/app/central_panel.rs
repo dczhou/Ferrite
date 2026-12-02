@@ -21,7 +21,7 @@ use crate::path_utils::open_in_file_manager;
 use crate::preview::{ScrollOrigin, SyncScrollState, SPLIT_SCROLL_IDLE};
 use crate::state::{OpenResult, SpecialTabKind, TabContent, TabKind};
 use crate::theme::ThemeColors;
-use crate::ui::phosphor_icons::{phosphor_font, LOCK, LOCK_OPEN, X};
+use crate::ui::phosphor_icons::{phosphor_font, LOCK, LOCK_OPEN, PRINTER, X};
 use crate::ui::{
     render_action_menu_with_shortcuts, set_overlay_blocks_nav_buttons, ActionContext,
     ActionRegistry, ContextActionId, FileOperationResult, FormatToolbar, GoToLineResult,
@@ -3778,6 +3778,30 @@ impl FerriteApp {
         ui.separator();
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 8.0;
+
+            if viewer_state.ephemeral_temp_file {
+                let print_label = format!("{} {}", PRINTER, t!("print_preview.print"));
+                if ui
+                    .add(egui::Button::new(print_label).small())
+                    .on_hover_text(t!("print_preview.print_tooltip").to_string())
+                    .clicked()
+                {
+                    if let Err(e) = open::that_detached(&path) {
+                        warn!(
+                            "Failed to open print preview PDF {}: {}",
+                            path.display(),
+                            e
+                        );
+                        let time = self.get_app_time();
+                        self.state.show_toast(
+                            t!("print_preview.print_failed", error = e.to_string()).to_string(),
+                            time,
+                            3.0,
+                        );
+                    }
+                }
+                ui.separator();
+            }
 
             let prev_enabled = current_page > 0;
             if ui

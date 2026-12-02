@@ -1139,6 +1139,9 @@ file_dialog:
 print_preview:
   tab_title: '%{file} — 印刷プレビュー'
   untitled: 無題 — 印刷プレビュー
+  print: 印刷
+  print_tooltip: システムの既定の PDF アプリで開いて印刷
+  print_failed: "PDF を開けませんでした: %{error}"
 format_toolbar:
   mermaid_menu: Mermaid…
   mermaid_entry_tooltip: カーソル位置に Mermaid 図を挿入

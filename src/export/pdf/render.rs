@@ -150,6 +150,9 @@ struct InlineRun {
     style: FontStyle,
     /// True if this run is monospace (inline `code`).
     mono: bool,
+    /// True if this run came from backslash-escaped punctuation (`\*`), so
+    /// literal `**` sequences are not re-interpreted as strong emphasis.
+    escaped: bool,
     /// Color override; falls back to the body color.
     color: Option<rgb::Color>,
     /// True if a strike‑through line should be drawn over the run.
@@ -273,6 +276,7 @@ impl<'a> Renderer<'a> {
         comrak_opts.extension.footnotes = true;
         comrak_opts.extension.front_matter_delimiter = Some("---".to_string());
         comrak_opts.render.unsafe_ = true;
+        comrak_opts.render.escaped_char_spans = true;
 
         let arena = Arena::new();
         let root = parse_document(&arena, markdown, &comrak_opts);
@@ -413,6 +417,7 @@ impl<'a> Renderer<'a> {
                     text: "(raw HTML omitted from PDF)".into(),
                     style: FontStyle::Italic,
                     mono: false,
+                    escaped: false,
                     color: Some(self.theme.muted),
                     strike: false,
                     link: None,
@@ -667,25 +672,26 @@ impl<'a> Renderer<'a> {
     // ─── Block: Table ───────────────────────────────────────────────────────
 
     fn render_table<'b>(&mut self, node: &'b AstNode<'b>) {
-        let mut rows: Vec<(bool, Vec<String>)> = Vec::new();
+        let header_text = self.theme.table_header_text;
+        let mut rows: Vec<(bool, Vec<Vec<InlineRun>>)> = Vec::new();
         for row_node in node.children() {
             if let NodeValue::TableRow(is_header) = row_node.data.borrow().value.clone() {
                 let mut cells = Vec::new();
                 for cell_node in row_node.children() {
+                    let (base_style, base_color) = if is_header {
+                        (FontStyle::Bold, Some(header_text))
+                    } else {
+                        (FontStyle::Regular, None)
+                    };
                     let runs = self.collect_inline_runs(
                         cell_node,
-                        FontStyle::Regular,
+                        base_style,
                         false,
-                        None,
+                        base_color,
                         false,
                         None,
                     );
-                    let plain = runs
-                        .iter()
-                        .map(|r| r.text.as_str())
-                        .collect::<Vec<_>>()
-                        .join("");
-                    cells.push(plain);
+                    cells.push(runs);
                 }
                 rows.push((is_header, cells));
             }
@@ -701,7 +707,6 @@ impl<'a> Renderer<'a> {
 
         let muted = self.theme.muted;
         let body_color = self.theme.body;
-        let header_text = self.theme.table_header_text;
         // Borders are drawn after the row fills, so they need to stay visible on
         // both the dark header band and the zebra rows.
         let header_border = rgb::Color::new(150, 155, 165);
@@ -715,21 +720,14 @@ impl<'a> Renderer<'a> {
         let mut body_row = 0usize;
 
         for (is_header, cells) in rows {
-            let mut wrapped: Vec<Vec<String>> = Vec::with_capacity(num_cols);
+            let mut wrapped: Vec<Vec<Vec<InlineRun>>> = Vec::with_capacity(num_cols);
             for col in 0..num_cols {
-                let cell = cells.get(col).cloned().unwrap_or_default();
-                let style = if is_header {
-                    FontStyle::Bold
-                } else {
-                    FontStyle::Regular
-                };
-                let lines = wrap_plain_text(
-                    &cell,
+                let cell_runs = cells.get(col).map(Vec::as_slice).unwrap_or(&[]);
+                let lines = wrap_runs(
+                    cell_runs,
                     col_w - TABLE_CELL_PADDING * 2.0,
                     BODY_FONT_SIZE,
-                    false,
                     &self.fonts,
-                    style,
                 );
                 wrapped.push(lines);
             }
@@ -737,12 +735,6 @@ impl<'a> Renderer<'a> {
             let row_h = row_lines as f32 * line_height + TABLE_CELL_PADDING * 2.0;
 
             let y_top = self.reserve(row_h);
-
-            let style_for_cell = if is_header {
-                FontStyle::Bold
-            } else {
-                FontStyle::Regular
-            };
 
             // Header gets a dark band with white bold text; body rows alternate
             // white and light gray so long tables stay easy to scan.
@@ -775,16 +767,37 @@ impl<'a> Renderer<'a> {
                 }
                 let mut y = y_top + TABLE_CELL_PADDING + BODY_FONT_SIZE * 0.85;
                 for line in lines {
-                    self.push_op(DrawOp::Text {
-                        x: cell_left + TABLE_CELL_PADDING,
-                        y,
-                        size: BODY_FONT_SIZE,
-                        style: style_for_cell,
-                        mono: false,
-                        text: line,
-                        color: cell_text_color,
-                        strike: false,
-                    });
+                    let mut x = cell_left + TABLE_CELL_PADDING;
+                    for run in line {
+                        let color = run.color.unwrap_or(cell_text_color);
+                        let w = self.fonts.text_width(
+                            &run.text,
+                            run.style,
+                            run.mono,
+                            BODY_FONT_SIZE,
+                        );
+                        self.push_op(DrawOp::Text {
+                            x,
+                            y,
+                            size: BODY_FONT_SIZE,
+                            style: run.style,
+                            mono: run.mono,
+                            text: run.text.clone(),
+                            color,
+                            strike: run.strike,
+                        });
+                        if let Some(url) = &run.link {
+                            if let Some(rect) = Rect::from_xywh(
+                                x,
+                                y - BODY_FONT_SIZE * 0.85,
+                                w,
+                                BODY_FONT_SIZE * LINE_HEIGHT_FACTOR,
+                            ) {
+                                self.push_link(rect, url.clone());
+                            }
+                        }
+                        x += w;
+                    }
                     y += line_height;
                 }
             }
@@ -810,13 +823,14 @@ impl<'a> Renderer<'a> {
                 child,
                 base_style,
                 base_mono,
+                false,
                 base_color,
                 base_strike,
                 base_link.clone(),
                 &mut out,
             );
         }
-        out
+        resolve_unparsed_strong_runs(out)
     }
 
     fn walk_inline<'b>(
@@ -824,6 +838,7 @@ impl<'a> Renderer<'a> {
         node: &'b AstNode<'b>,
         style: FontStyle,
         mono: bool,
+        escaped: bool,
         color: Option<rgb::Color>,
         strike: bool,
         link: Option<String>,
@@ -836,6 +851,7 @@ impl<'a> Renderer<'a> {
                     text,
                     style,
                     mono,
+                    escaped,
                     color: color.or_else(|| link.as_ref().map(|_| self.theme.link)),
                     strike,
                     link: link.clone(),
@@ -846,6 +862,7 @@ impl<'a> Renderer<'a> {
                     text: code.literal,
                     style: FontStyle::Regular,
                     mono: true,
+                    escaped: false,
                     color: color.or(Some(self.theme.code_inline)),
                     strike,
                     link: link.clone(),
@@ -856,10 +873,16 @@ impl<'a> Renderer<'a> {
                     text: " ".to_string(),
                     style,
                     mono,
+                    escaped: false,
                     color,
                     strike,
                     link: link.clone(),
                 });
+            }
+            NodeValue::Escaped => {
+                for c in node.children() {
+                    self.walk_inline(c, style, mono, true, color, strike, link.clone(), out);
+                }
             }
             NodeValue::Strong => {
                 let next_style = match style {
@@ -867,7 +890,7 @@ impl<'a> Renderer<'a> {
                     _ => FontStyle::Bold,
                 };
                 for c in node.children() {
-                    self.walk_inline(c, next_style, mono, color, strike, link.clone(), out);
+                    self.walk_inline(c, next_style, mono, escaped, color, strike, link.clone(), out);
                 }
             }
             NodeValue::Emph => {
@@ -876,18 +899,18 @@ impl<'a> Renderer<'a> {
                     _ => FontStyle::Italic,
                 };
                 for c in node.children() {
-                    self.walk_inline(c, next_style, mono, color, strike, link.clone(), out);
+                    self.walk_inline(c, next_style, mono, escaped, color, strike, link.clone(), out);
                 }
             }
             NodeValue::Strikethrough => {
                 for c in node.children() {
-                    self.walk_inline(c, style, mono, color, true, link.clone(), out);
+                    self.walk_inline(c, style, mono, escaped, color, true, link.clone(), out);
                 }
             }
             NodeValue::Link(l) => {
                 let url = l.url;
                 for c in node.children() {
-                    self.walk_inline(c, style, mono, color, strike, Some(url.clone()), out);
+                    self.walk_inline(c, style, mono, escaped, color, strike, Some(url.clone()), out);
                 }
             }
             NodeValue::Image(img) => {
@@ -895,6 +918,7 @@ impl<'a> Renderer<'a> {
                     text: format!("[image: {}]", img.url),
                     style: FontStyle::Italic,
                     mono: false,
+                    escaped: false,
                     color: color.or(Some(self.theme.muted)),
                     strike,
                     link: link.clone(),
@@ -905,7 +929,7 @@ impl<'a> Renderer<'a> {
             }
             _ => {
                 for c in node.children() {
-                    self.walk_inline(c, style, mono, color, strike, link.clone(), out);
+                    self.walk_inline(c, style, mono, escaped, color, strike, link.clone(), out);
                 }
             }
         }
@@ -955,6 +979,156 @@ impl<'a> Renderer<'a> {
             }
         }
     }
+}
+
+#[derive(Clone, Copy)]
+struct StrongDelimiter {
+    run_idx: usize,
+    byte_offset: usize,
+}
+
+fn promote_bold(style: FontStyle) -> FontStyle {
+    match style {
+        FontStyle::Italic | FontStyle::BoldItalic => FontStyle::BoldItalic,
+        FontStyle::Regular | FontStyle::Bold => FontStyle::Bold,
+    }
+}
+
+/// Check whether the slice strictly between two `"**"` delimiters contains at
+/// least one non-whitespace character.
+fn span_has_non_whitespace(
+    runs: &[InlineRun],
+    open: StrongDelimiter,
+    close: StrongDelimiter,
+) -> bool {
+    let start_byte = open.byte_offset + 2;
+    if open.run_idx == close.run_idx {
+        return runs[open.run_idx].text[start_byte..close.byte_offset]
+            .chars()
+            .any(|c| !c.is_whitespace());
+    }
+    if runs[open.run_idx].text[start_byte..]
+        .chars()
+        .any(|c| !c.is_whitespace())
+    {
+        return true;
+    }
+    for run in &runs[(open.run_idx + 1)..close.run_idx] {
+        if run.text.chars().any(|c| !c.is_whitespace()) {
+            return true;
+        }
+    }
+    runs[close.run_idx].text[..close.byte_offset]
+        .chars()
+        .any(|c| !c.is_whitespace())
+}
+
+/// Promote `**...**` spans that `comrak` left as literal `NodeValue::Text`.
+///
+/// CommonMark does not parse `**` as strong emphasis when the delimiters
+/// border CJK punctuation or spaces immediately inside the markers (e.g.
+/// `这是**（重要）**内容` or `** 粗体 **`).  Inline code (`mono == true`) and
+/// backslash-escaped punctuation (`escaped == true`) are never modified.
+fn resolve_unparsed_strong_runs(runs: Vec<InlineRun>) -> Vec<InlineRun> {
+    if !runs
+        .iter()
+        .any(|r| !r.mono && !r.escaped && r.text.contains("**"))
+    {
+        return runs;
+    }
+
+    let mut delims: Vec<StrongDelimiter> = Vec::new();
+    for (run_idx, run) in runs.iter().enumerate() {
+        if run.mono || run.escaped {
+            continue;
+        }
+        let mut pos = 0;
+        while let Some(rel) = run.text[pos..].find("**") {
+            let byte_offset = pos + rel;
+            delims.push(StrongDelimiter {
+                run_idx,
+                byte_offset,
+            });
+            pos = byte_offset + 2;
+        }
+    }
+
+    // Pair delimiters left-to-right when there is non-whitespace content
+    // strictly between them.
+    let mut events_by_run: Vec<Vec<(usize, bool)>> = vec![Vec::new(); runs.len()];
+    let mut i = 0;
+    let mut matched_any = false;
+    while i + 1 < delims.len() {
+        let open = delims[i];
+        let close = delims[i + 1];
+        if span_has_non_whitespace(&runs, open, close) {
+            events_by_run[open.run_idx].push((open.byte_offset, true));
+            events_by_run[close.run_idx].push((close.byte_offset, false));
+            matched_any = true;
+            i += 2;
+        } else {
+            i += 1;
+        }
+    }
+
+    if !matched_any {
+        return runs;
+    }
+
+    let mut out: Vec<InlineRun> = Vec::with_capacity(runs.len());
+    let mut in_bold = false;
+
+    for (run_idx, run) in runs.into_iter().enumerate() {
+        let events = &events_by_run[run_idx];
+        if events.is_empty() {
+            let mut next = run;
+            if in_bold && !next.mono {
+                next.style = promote_bold(next.style);
+            }
+            if !next.text.is_empty() {
+                out.push(next);
+            }
+            continue;
+        }
+
+        let mut cursor = 0;
+        for &(byte_offset, is_open) in events {
+            if byte_offset > cursor {
+                out.push(InlineRun {
+                    text: run.text[cursor..byte_offset].to_string(),
+                    style: if in_bold && !run.mono {
+                        promote_bold(run.style)
+                    } else {
+                        run.style
+                    },
+                    mono: run.mono,
+                    escaped: run.escaped,
+                    color: run.color,
+                    strike: run.strike,
+                    link: run.link.clone(),
+                });
+            }
+            cursor = byte_offset + 2;
+            in_bold = is_open;
+        }
+        if cursor < run.text.len() {
+            out.push(InlineRun {
+                text: run.text[cursor..].to_string(),
+                style: if in_bold && !run.mono {
+                    promote_bold(run.style)
+                } else {
+                    run.style
+                },
+                mono: run.mono,
+                escaped: run.escaped,
+                color: run.color,
+                strike: run.strike,
+                link: run.link.clone(),
+            });
+        }
+    }
+
+    out
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1025,6 +1199,9 @@ fn draw_text_run(
         opacity: NormalizedF32::ONE,
         rule: FillRule::NonZero,
     }));
+    surface.set_stroke(None);
+
+    let wants_bold = matches!(style, FontStyle::Bold | FontStyle::BoldItalic);
 
     let mut cursor_x = x;
     for (face_idx, run_text) in runs {
@@ -1036,6 +1213,19 @@ fn draw_text_run(
         let glyphs = face.shape(run_text);
         if glyphs.is_empty() {
             continue;
+        }
+        // Only apply a synthetic bold stroke when the caller requested bold
+        // and the selected face has no true bold weight (e.g. a regular-only
+        // CJK fallback font).  Every iteration sets stroke explicitly so it
+        // never leaks from an earlier shape/text run.
+        if wants_bold && !face.is_bold {
+            surface.set_stroke(Some(Stroke {
+                paint: color.into(),
+                width: (size * 0.035).max(0.25),
+                ..Default::default()
+            }));
+        } else {
+            surface.set_stroke(None);
         }
         let run_width: f32 = glyphs.iter().map(|g| g.x_advance * size).sum();
         surface.draw_glyphs(
@@ -1063,6 +1253,7 @@ fn draw_text_run(
                 ..Default::default()
             }));
             surface.draw_path(&path);
+            surface.set_stroke(None);
         }
     }
 }
@@ -1145,6 +1336,7 @@ fn approx_text_width(text: &str, font_size: f32, mono: bool) -> f32 {
         .sum()
 }
 
+#[cfg(test)]
 fn wrap_plain_text(
     text: &str,
     max_width: f32,
@@ -1160,6 +1352,7 @@ fn wrap_plain_text(
         text: text.to_string(),
         style,
         mono,
+        escaped: false,
         color: None,
         strike: false,
         link: None,
@@ -1362,6 +1555,7 @@ fn push_run_text(line: &mut Vec<InlineRun>, template: &InlineRun, text: &str) {
         text: text.to_string(),
         style: template.style,
         mono: template.mono,
+        escaped: template.escaped,
         color: template.color,
         strike: template.strike,
         link: template.link.clone(),
@@ -1601,6 +1795,243 @@ mod tests {
         let md = "| Name | Value |\n|------|-------|\n| a | 1 |\n| b | 2 |\n| c | 3 |\n";
         let pdf = render_markdown_to_pdf(md, &opts, &theme, None).expect("table must render");
         assert!(pdf.starts_with(b"%PDF-"));
+    }
+
+    fn rasterize_page_zero(pdf_bytes: Vec<u8>, scale: f32) -> (u32, u32, Vec<u8>) {
+        use hayro::hayro_interpret::hayro_syntax::Pdf;
+        use hayro::hayro_interpret::InterpreterSettings;
+        use hayro::vello_cpu::color::{AlphaColor, Srgb};
+        use hayro::RenderSettings;
+
+        let pdf = Pdf::new(std::sync::Arc::new(pdf_bytes)).expect("generated PDF must parse");
+        let pages = pdf.pages();
+        assert!(!pages.is_empty(), "PDF must have at least one page");
+        let pixmap = hayro::render(
+            &pages[0],
+            &InterpreterSettings::default(),
+            &RenderSettings {
+                x_scale: scale,
+                y_scale: scale,
+                bg_color: AlphaColor::<Srgb>::new([1.0, 1.0, 1.0, 1.0]),
+                ..Default::default()
+            },
+        );
+        (
+            pixmap.width() as u32,
+            pixmap.height() as u32,
+            pixmap.data_as_u8_slice().to_vec(),
+        )
+    }
+
+    fn count_dark_pixels(rgba: &[u8]) -> usize {
+        rgba.chunks_exact(4)
+            .filter(|px| (px[0] as u16 + px[1] as u16 + px[2] as u16) < 3 * 200)
+            .count()
+    }
+
+    #[test]
+    fn body_text_after_heading_renders_pure_black_without_gray_stroke() {
+        let mut opts = PdfExportOptions::default();
+        opts.include_page_numbers = false;
+        let theme = PdfTheme::print_default();
+        let pdf = render_markdown_to_pdf(
+            "# Heading\n\nNormal body paragraph\n",
+            &opts,
+            &theme,
+            None,
+        )
+        .expect("render must succeed");
+
+        let scale = 3.0;
+        let (w, h, rgba) = rasterize_page_zero(pdf, scale);
+        // H1 underline sits at y ~= 88.8 pt; body text sits around y = 92.8..108.2 pt.
+        let y_start = (91.0 * scale) as u32;
+        let y_end = ((112.0 * scale) as u32).min(h);
+
+        let mut dark_count = 0usize;
+        let mut min_sum = u16::MAX;
+        for y in y_start..y_end {
+            for x in 0..w {
+                let idx = ((y * w + x) * 4) as usize;
+                let sum = rgba[idx] as u16 + rgba[idx + 1] as u16 + rgba[idx + 2] as u16;
+                if sum < 3 * 200 {
+                    dark_count += 1;
+                }
+                if sum < min_sum {
+                    min_sum = sum;
+                }
+            }
+        }
+        assert!(dark_count > 50, "body text must have visible dark ink");
+        assert!(
+            min_sum <= 30,
+            "darkest body pixel must be near pure black (sum={min_sum}), not washed out by gray stroke"
+        );
+    }
+
+    #[test]
+    fn unparsed_strong_markers_become_bold() {
+        let opts = PdfExportOptions::default();
+        let theme = PdfTheme::print_default();
+
+        let collect_ops = |md: &str| -> Vec<(String, FontStyle, bool)> {
+            let fonts = load_bundled_fonts().expect("bundled fonts must load");
+            let mut renderer = Renderer::new(&opts, &theme, fonts);
+            renderer.render(md);
+            renderer.pages[0]
+                .ops
+                .iter()
+                .filter_map(|op| match op {
+                    DrawOp::Text {
+                        text, style, mono, ..
+                    } => Some((text.clone(), *style, *mono)),
+                    _ => None,
+                })
+                .collect()
+        };
+
+        let bold_ops = collect_ops(
+            "这是**（重要）**内容，注意：**重点：**说明，还有** 粗体 **，以及 `**code**`。",
+        );
+        assert!(
+            bold_ops
+                .iter()
+                .any(|(t, style, mono)| !*mono && *style == FontStyle::Bold && t.contains("（重要）")),
+            "ops={bold_ops:?}"
+        );
+        assert!(
+            bold_ops
+                .iter()
+                .any(|(t, style, mono)| !*mono && *style == FontStyle::Bold && t.contains("重点：")),
+            "ops={bold_ops:?}"
+        );
+        assert!(
+            bold_ops
+                .iter()
+                .any(|(t, style, mono)| !*mono && *style == FontStyle::Bold && t.contains("粗体")),
+            "ops={bold_ops:?}"
+        );
+        assert!(
+            bold_ops
+                .iter()
+                .any(|(t, _, mono)| *mono && t.contains("**code**")),
+            "inline code must keep literal **: {bold_ops:?}"
+        );
+
+        let unmatched = collect_ops("prefix **open");
+        assert!(
+            unmatched
+                .iter()
+                .any(|(t, style, mono)| !*mono && *style == FontStyle::Regular && t.contains("**open")),
+            "unmatched ** must stay literal: {unmatched:?}"
+        );
+
+        let empty_markers = collect_ops("before **** after");
+        assert!(
+            empty_markers
+                .iter()
+                .any(|(t, style, mono)| !*mono && *style == FontStyle::Regular && t.contains("****")),
+            "empty **** must stay literal: {empty_markers:?}"
+        );
+
+        let ws_markers = collect_ops("before **  ** after");
+        assert!(
+            ws_markers
+                .iter()
+                .any(|(t, style, mono)| !*mono && *style == FontStyle::Regular && t.contains("**  **")),
+            "whitespace-only **  ** must stay literal: {ws_markers:?}"
+        );
+
+        let escaped = collect_ops("\\*\\*literal\\*\\*");
+        assert!(
+            escaped
+                .iter()
+                .all(|(t, style, _)| !(*style == FontStyle::Bold && t.contains("literal"))),
+            "escaped \\*\\*literal\\*\\* must not become bold: {escaped:?}"
+        );
+    }
+
+    #[test]
+    fn table_cells_preserve_bold_formatting() {
+        let opts = PdfExportOptions::default();
+        let theme = PdfTheme::print_default();
+        let fonts = load_bundled_fonts().expect("bundled fonts must load");
+
+        let md = "| 列1 | 列2 |\n| --- | --- |\n| **粗体单元格** | 普通单元格 |\n";
+        let mut renderer = Renderer::new(&opts, &theme, fonts);
+        renderer.render(md);
+
+        let text_ops: Vec<(&str, FontStyle)> = renderer.pages[0]
+            .ops
+            .iter()
+            .filter_map(|op| match op {
+                DrawOp::Text { text, style, .. } => Some((text.as_str(), *style)),
+                _ => None,
+            })
+            .collect();
+
+        assert!(
+            text_ops
+                .iter()
+                .any(|(t, s)| t.contains("粗体单元格") && *s == FontStyle::Bold),
+            "bold text inside table body cell must use Bold: {text_ops:?}"
+        );
+        assert!(
+            text_ops
+                .iter()
+                .any(|(t, s)| t.contains("普通单元格") && *s == FontStyle::Regular),
+            "regular text inside table body cell must use Regular: {text_ops:?}"
+        );
+    }
+
+    #[test]
+    fn bold_text_has_more_ink_than_regular() {
+        let mut opts = PdfExportOptions::default();
+        opts.include_page_numbers = false;
+        let theme = PdfTheme::print_default();
+
+        // 1. Latin (true bold bundled face)
+        let reg_pdf = render_markdown_to_pdf("Hello World\n", &opts, &theme, None).unwrap();
+        let bold_pdf = render_markdown_to_pdf("**Hello World**\n", &opts, &theme, None).unwrap();
+        let (_, _, reg_rgba) = rasterize_page_zero(reg_pdf, 2.0);
+        let (_, _, bold_rgba) = rasterize_page_zero(bold_pdf, 2.0);
+        assert!(
+            count_dark_pixels(&bold_rgba) > count_dark_pixels(&reg_rgba),
+            "bold Latin text must render with more ink than regular text"
+        );
+
+        // 2. Synthetic bold fallback when the bold face has is_bold == false
+        let mut synth_fonts = load_bundled_fonts().expect("bundled fonts must load");
+        synth_fonts.body.bold = synth_fonts.body.regular.clone();
+        synth_fonts.body.bold.is_bold = false;
+
+        let mut reg_r = Renderer::new(&opts, &theme, synth_fonts.clone());
+        reg_r.render("Hello World\n");
+        let (_, _, synth_reg_rgba) = rasterize_page_zero(reg_r.finish().unwrap(), 2.0);
+
+        let mut bold_r = Renderer::new(&opts, &theme, synth_fonts);
+        bold_r.render("**Hello World**\n");
+        let (_, _, synth_bold_rgba) = rasterize_page_zero(bold_r.finish().unwrap(), 2.0);
+        assert!(
+            count_dark_pixels(&synth_bold_rgba) > count_dark_pixels(&synth_reg_rgba),
+            "synthetic bold fallback must render with more ink than regular text"
+        );
+
+        // 3. CJK (when system provides CJK fallback fonts)
+        let cjk_fonts =
+            load_pdf_fonts("测试中文文本", crate::config::CjkFontPreference::SimplifiedChinese)
+                .expect("fonts must load");
+        if !cjk_fonts.cjk.is_empty() {
+            let reg_cjk = render_markdown_to_pdf("测试中文文本\n", &opts, &theme, None).unwrap();
+            let bold_cjk =
+                render_markdown_to_pdf("**测试中文文本**\n", &opts, &theme, None).unwrap();
+            let (_, _, reg_cjk_rgba) = rasterize_page_zero(reg_cjk, 2.0);
+            let (_, _, bold_cjk_rgba) = rasterize_page_zero(bold_cjk, 2.0);
+            assert!(
+                count_dark_pixels(&bold_cjk_rgba) > count_dark_pixels(&reg_cjk_rgba),
+                "bold CJK text must render with more ink than regular CJK text"
+            );
+        }
     }
 
     /// Dev helper: `cargo test write_style_sample -- --ignored --nocapture`

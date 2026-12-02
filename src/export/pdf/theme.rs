@@ -46,12 +46,12 @@ fn table_alt_row_bg() -> rgb::Color {
 }
 
 impl PdfTheme {
-    /// Print‑friendly defaults: white page, near‑black text, classic blue links.
+    /// Print‑friendly defaults: white page, black text, classic blue links.
     pub fn print_default() -> Self {
         Self {
             background: None,
-            body: rgb::Color::new(33, 37, 41),
-            heading: rgb::Color::new(17, 17, 17),
+            body: rgb::Color::new(0, 0, 0),
+            heading: rgb::Color::new(0, 0, 0),
             link: rgb::Color::new(0, 102, 204),
             code_inline: rgb::Color::new(199, 37, 78),
             code_block_bg: rgb::Color::new(245, 246, 248),
@@ -117,6 +117,23 @@ mod tests {
     fn print_default_has_no_background() {
         let theme = PdfTheme::print_default();
         assert!(theme.background.is_none());
+    }
+
+    #[test]
+    fn print_default_uses_pure_black_text() {
+        let theme = PdfTheme::print_default();
+        assert_eq!(
+            (theme.body.red(), theme.body.green(), theme.body.blue()),
+            (0, 0, 0)
+        );
+        assert_eq!(
+            (
+                theme.heading.red(),
+                theme.heading.green(),
+                theme.heading.blue()
+            ),
+            (0, 0, 0)
+        );
     }
 
     #[test]
