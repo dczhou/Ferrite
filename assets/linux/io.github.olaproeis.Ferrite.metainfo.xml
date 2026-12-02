@@ -68,6 +68,16 @@
   <content_rating type="oars-1.1" />
 
   <releases>
+    <release version="0.3.6" date="2026-12-02">
+      <description>
+        <p>PDF export and print preview readability fixes plus a Print button in Print Preview.</p>
+        <ul>
+          <li>Body and heading text in PDF export and print preview now renders in pure black without gray stroke bleed</li>
+          <li>Bold formatting (**text**) now renders reliably across CJK punctuation boundaries and inside table cells</li>
+          <li>Print preview tabs now include a Print button next to page navigation to open the temporary PDF in the system default PDF viewer</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.3.5" date="2026-12-02">
       <description>
         <p>Windows release artifacts are now Authenticode-signed in CI.</p>

@@ -5,6 +5,19 @@ All notable changes to Ferrite will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.6] - 2026-12-02
+
+### Fixed
+
+#### PDF export and print preview
+- **Pure black body and heading text** — `PdfTheme::print_default()` now uses pure black (`#000000`) for body and heading text, and `draw_text_run` explicitly clears `surface.set_stroke(None)` before drawing glyphs so the gray stroke left over from H1/H2 underlines, horizontal rules, table borders, and code blocks no longer outlines subsequent body text.
+- **Reliable `**bold**` rendering** — Added `resolve_unparsed_strong_runs` to promote `**...**` spans left literal by CommonMark around CJK punctuation or inner spaces (while preserving inline code and `\*` escapes), preserved inline formatting inside table cells instead of flattening to plain text, prioritized true-bold CJK system font candidates, and applied a same-color synthetic bold fallback when a fallback font face has no bold weight.
+
+### Added
+
+#### Print preview
+- **Bottom-bar Print button** — Added a **Print** button to the left of the pagination controls (`◀ 1 / N ▶`) on print preview tabs that opens the temporary preview PDF directly in the OS default PDF application (`open::that_detached`), with translations for English, Simplified Chinese, Japanese, and Estonian.
+
 ## [0.3.5] - 2026-12-02
 
 ### Added
@@ -1238,6 +1251,7 @@ Complete ground-up reimplementation of the text editor:
 
 ## Version History
 
+- **0.3.6** - Pure black PDF body text, reliable `**bold**` rendering (including CJK punctuation & table cells), and a Print button in Print Preview. See [0.3.6](#036---2026-12-02).
 - **0.3.5** - Self-signed Authenticode signing for Windows artifacts in CI, with the public certificate shipped alongside. See [0.3.5](#035---2026-12-02).
 - **0.3.4** - Correct table backgrounds in PDF/print preview: dark gray header band with white bold text, zebra-striped body rows, and a paint-state fix for every stroked shape. See [0.3.4](#034---2026-12-02).
 - **0.3.3** - PDF/print-preview line wrapping for CJK, long URLs, and table cells; real font-metric measurement. See [0.3.3](#033---2026-12-02).
@@ -1258,6 +1272,7 @@ Complete ground-up reimplementation of the text editor:
 - **0.2.0** - Major feature release (Split View, Mermaid, Minimap, Git integration, and more)
 - **0.1.0** - Initial public release
 
+[0.3.6]: https://github.com/dczhou/Ferrite/releases/tag/v0.3.6
 [0.3.5]: https://github.com/dczhou/Ferrite/releases/tag/v0.3.5
 [0.3.4]: https://github.com/dczhou/Ferrite/releases/tag/v0.3.4
 [0.3.3]: https://github.com/dczhou/Ferrite/releases/tag/v0.3.3
