@@ -295,6 +295,183 @@ fn render_pdf_page(
     }
 }
 
+const PDF_SCROLL_BOUNDARY_EPS: f32 = 2.0;
+const PDF_FITS_VERTICALLY_EPS: f32 = 4.0;
+const PDF_WHEEL_POINT_THRESHOLD: f32 = 30.0;
+const PDF_TRACKPAD_PAGE_COOLDOWN: std::time::Duration = std::time::Duration::from_millis(250);
+const PDF_WHEEL_ACCUM_RESET_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(300);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PdfPendingScroll {
+    Top,
+    Bottom,
+}
+
+#[derive(Debug, Clone, Default)]
+struct PdfScrollNavState {
+    last_offset_y: f32,
+    last_max_scroll_y: f32,
+    last_viewport_h: f32,
+    wheel_accum: f32,
+    last_wheel_at: Option<std::time::Instant>,
+    last_page_turn_at: Option<std::time::Instant>,
+    pending_scroll: Option<PdfPendingScroll>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+struct PdfWheelFrameInput {
+    discrete_y: f32,
+    point_y: f32,
+    gesture_ended: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct PdfWheelPageTurn {
+    target_page: usize,
+    pending_scroll: PdfPendingScroll,
+}
+
+fn has_any_wheel_modifier(m: egui::Modifiers) -> bool {
+    m.command || m.ctrl || m.mac_cmd || m.shift || m.alt
+}
+
+fn extract_pdf_wheel_input(
+    events: &[egui::Event],
+    global_modifiers: egui::Modifiers,
+) -> PdfWheelFrameInput {
+    if has_any_wheel_modifier(global_modifiers) {
+        return PdfWheelFrameInput::default();
+    }
+
+    let mut out = PdfWheelFrameInput::default();
+    for event in events {
+        if let egui::Event::MouseWheel {
+            unit,
+            delta,
+            modifiers,
+            phase,
+        } = event
+        {
+            if has_any_wheel_modifier(*modifiers) || matches!(phase, egui::TouchPhase::Cancel) {
+                continue;
+            }
+            if matches!(phase, egui::TouchPhase::End) {
+                out.gesture_ended = true;
+            }
+            if delta.y.abs() <= 0.01 || delta.y.abs() <= delta.x.abs() {
+                continue;
+            }
+            match unit {
+                egui::MouseWheelUnit::Line | egui::MouseWheelUnit::Page => {
+                    out.discrete_y += delta.y;
+                }
+                egui::MouseWheelUnit::Point => {
+                    out.point_y += delta.y;
+                }
+            }
+        }
+    }
+    out
+}
+
+fn decide_pdf_wheel_page_turn(
+    nav_state: &mut PdfScrollNavState,
+    input: PdfWheelFrameInput,
+    now: std::time::Instant,
+    current_page: usize,
+    page_count: usize,
+) -> Option<PdfWheelPageTurn> {
+    let has_discrete = input.discrete_y.abs() > 0.01;
+    let has_point = input.point_y.abs() > 0.01;
+
+    if !has_discrete && !has_point {
+        if input.gesture_ended {
+            nav_state.wheel_accum = 0.0;
+        }
+        return None;
+    }
+
+    let dir_y = if has_discrete {
+        input.discrete_y
+    } else {
+        input.point_y
+    };
+    let scrolling_up = dir_y > 0.0;
+    let scrolling_down = dir_y < 0.0;
+
+    let fits_vertically = nav_state.last_max_scroll_y <= PDF_FITS_VERTICALLY_EPS;
+    let at_top = fits_vertically || nav_state.last_offset_y <= PDF_SCROLL_BOUNDARY_EPS;
+    let at_bottom = fits_vertically
+        || nav_state.last_offset_y >= nav_state.last_max_scroll_y - PDF_SCROLL_BOUNDARY_EPS;
+
+    if (scrolling_up && !at_top) || (scrolling_down && !at_bottom) {
+        nav_state.wheel_accum = 0.0;
+        return None;
+    }
+
+    if (scrolling_up && current_page == 0)
+        || (scrolling_down && current_page + 1 >= page_count)
+    {
+        nav_state.wheel_accum = 0.0;
+        return None;
+    }
+
+    let target_page = if scrolling_up {
+        current_page - 1
+    } else {
+        current_page + 1
+    };
+    let pending_scroll = if scrolling_up && !fits_vertically {
+        PdfPendingScroll::Bottom
+    } else {
+        PdfPendingScroll::Top
+    };
+
+    if has_discrete {
+        nav_state.wheel_accum = 0.0;
+        nav_state.last_wheel_at = Some(now);
+        nav_state.last_page_turn_at = Some(now);
+        return Some(PdfWheelPageTurn {
+            target_page,
+            pending_scroll,
+        });
+    }
+
+    if nav_state
+        .last_page_turn_at
+        .is_some_and(|t| now.saturating_duration_since(t) < PDF_TRACKPAD_PAGE_COOLDOWN)
+    {
+        nav_state.wheel_accum = 0.0;
+        return None;
+    }
+
+    if nav_state
+        .last_wheel_at
+        .is_some_and(|t| now.saturating_duration_since(t) > PDF_WHEEL_ACCUM_RESET_TIMEOUT)
+        || nav_state.wheel_accum * input.point_y < 0.0
+    {
+        nav_state.wheel_accum = 0.0;
+    }
+
+    nav_state.wheel_accum += input.point_y;
+    nav_state.last_wheel_at = Some(now);
+
+    if nav_state.wheel_accum.abs() >= PDF_WHEEL_POINT_THRESHOLD {
+        nav_state.wheel_accum = 0.0;
+        nav_state.last_page_turn_at = Some(now);
+        return Some(PdfWheelPageTurn {
+            target_page,
+            pending_scroll,
+        });
+    }
+
+    if input.gesture_ended {
+        nav_state.wheel_accum = 0.0;
+    }
+
+    None
+}
+
 impl FerriteApp {
     fn render_untitled_tab_rename_dialog(&mut self, ctx: &egui::Context) {
         let Some((tab_idx, mut buffer)) = self.state.ui.rename_untitled_tab.take() else {
@@ -3582,7 +3759,7 @@ impl FerriteApp {
     fn render_pdf_viewer_tab(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let active_idx = self.state.active_tab_index();
 
-        let (path, viewer_state) = {
+        let (tab_id, path, viewer_state) = {
             let tab = match self.state.tab(active_idx) {
                 Some(t) => t,
                 None => return,
@@ -3595,7 +3772,7 @@ impl FerriteApp {
                 TabKind::PdfViewer(vs) => vs.clone(),
                 _ => return,
             };
-            (path, vs)
+            (tab.id, path, vs)
         };
 
         // Show error overlay if PDF failed to load
@@ -3621,10 +3798,120 @@ impl FerriteApp {
             return;
         }
 
-        let current_page = viewer_state.current_page;
+        let viewer_rect = ui.available_rect_before_wrap();
+        let available = ui.available_size();
+        let scroll_id = egui::Id::new("pdf_viewer_scroll").with(tab_id);
+        let nav_state_id = egui::Id::new("pdf_viewer_scroll_nav").with(tab_id);
+        let mut nav_state: PdfScrollNavState =
+            ui.data(|d| d.get_temp(nav_state_id)).unwrap_or_default();
+
+        let mut current_page = viewer_state.current_page;
         let page_count = viewer_state.page_count;
         let mut zoom = viewer_state.zoom;
         let fitted = viewer_state.fitted;
+
+        if fitted {
+            let pointer_in_viewer = ui.rect_contains_pointer(viewer_rect);
+
+            // Handle Ctrl+Scroll zoom via raw MouseWheel events
+            // (smooth_scroll_delta is consumed by egui's global gui_zoom when Ctrl is held)
+            let zoom_wheel_delta: Option<f32> = if pointer_in_viewer {
+                ui.input(|i| {
+                    if !i.modifiers.command {
+                        return None;
+                    }
+                    for event in &i.events {
+                        if let egui::Event::MouseWheel { delta, .. } = event {
+                            if delta.y.abs() > 0.01 {
+                                return Some(delta.y);
+                            }
+                        }
+                    }
+                    None
+                })
+            } else {
+                None
+            };
+            if let Some(delta) = zoom_wheel_delta {
+                let zoom_factor = if delta > 0.0 { 1.1 } else { 1.0 / 1.1 };
+                let new_zoom = (zoom * zoom_factor).clamp(0.5, 4.0);
+                if (new_zoom - zoom).abs() > 0.001 {
+                    zoom = new_zoom;
+                    if let Some(tab) = self.state.tab_mut(active_idx) {
+                        if let TabKind::PdfViewer(ref mut vs) = tab.kind {
+                            vs.zoom = zoom;
+                        }
+                    }
+                    ctx.request_repaint();
+                }
+                nav_state.wheel_accum = 0.0;
+                // Consume the events so egui's global zoom doesn't also fire
+                ui.input_mut(|i| {
+                    i.smooth_scroll_delta = egui::Vec2::ZERO;
+                    i.events.retain(|e| {
+                        !matches!(e, egui::Event::MouseWheel { modifiers, .. } if modifiers.command)
+                    });
+                });
+            }
+
+            // Handle keyboard navigation
+            let mut page_changed = false;
+            let (prev_pressed, next_pressed) = ui.input(|i| {
+                let prev = i.key_pressed(egui::Key::ArrowLeft) || i.key_pressed(egui::Key::PageUp);
+                let next =
+                    i.key_pressed(egui::Key::ArrowRight) || i.key_pressed(egui::Key::PageDown);
+                (prev, next)
+            });
+
+            if prev_pressed && current_page > 0 {
+                current_page -= 1;
+                nav_state.pending_scroll = Some(PdfPendingScroll::Top);
+                nav_state.wheel_accum = 0.0;
+                page_changed = true;
+            } else if next_pressed && current_page + 1 < page_count {
+                current_page += 1;
+                nav_state.pending_scroll = Some(PdfPendingScroll::Top);
+                nav_state.wheel_accum = 0.0;
+                page_changed = true;
+            }
+
+            // Handle mouse wheel up/down page navigation
+            if !page_changed && pointer_in_viewer {
+                let wheel_input = ui.input(|i| extract_pdf_wheel_input(&i.events, i.modifiers));
+                if let Some(turn) = decide_pdf_wheel_page_turn(
+                    &mut nav_state,
+                    wheel_input,
+                    std::time::Instant::now(),
+                    current_page,
+                    page_count,
+                ) {
+                    current_page = turn.target_page;
+                    nav_state.pending_scroll = Some(turn.pending_scroll);
+                    page_changed = true;
+                    ui.input_mut(|i| {
+                        i.smooth_scroll_delta = egui::Vec2::ZERO;
+                        i.events.retain(|e| {
+                            !matches!(
+                                e,
+                                egui::Event::MouseWheel { delta, modifiers, .. }
+                                    if !has_any_wheel_modifier(*modifiers)
+                                        && delta.y.abs() > 0.01
+                                        && delta.y.abs() > delta.x.abs()
+                            )
+                        });
+                    });
+                }
+            }
+
+            if page_changed {
+                if let Some(tab) = self.state.tab_mut(active_idx) {
+                    if let TabKind::PdfViewer(ref mut vs) = tab.kind {
+                        vs.current_page = current_page;
+                    }
+                }
+                ctx.request_repaint();
+            }
+        }
 
         // Cache key includes page index and zoom for invalidation
         let cache_id = egui::Id::new("pdf_viewer_texture")
@@ -3655,7 +3942,6 @@ impl FerriteApp {
             None => return,
         };
 
-        let available = ui.available_size();
         let img_w = page_texture.width as f32;
         let img_h = page_texture.height as f32;
 
@@ -3681,98 +3967,54 @@ impl FerriteApp {
             return;
         }
 
-        // Handle Ctrl+Scroll zoom via raw MouseWheel events
-        // (smooth_scroll_delta is consumed by egui's global gui_zoom when Ctrl is held)
-        let wheel_delta: Option<f32> = ui.input(|i| {
-            if !i.modifiers.command {
-                return None;
-            }
-            for event in &i.events {
-                if let egui::Event::MouseWheel { delta, .. } = event {
-                    if delta.y.abs() > 0.01 {
-                        return Some(delta.y);
-                    }
-                }
-            }
-            None
-        });
-        if let Some(delta) = wheel_delta {
-            let zoom_factor = if delta > 0.0 { 1.1 } else { 1.0 / 1.1 };
-            let new_zoom = (zoom * zoom_factor).clamp(0.5, 4.0);
-            if (new_zoom - zoom).abs() > 0.001 {
-                zoom = new_zoom;
-                if let Some(tab) = self.state.tab_mut(active_idx) {
-                    if let TabKind::PdfViewer(ref mut vs) = tab.kind {
-                        vs.zoom = zoom;
-                    }
-                }
-                // Consume the events so egui's global zoom doesn't also fire
-                ui.input_mut(|i| {
-                    i.events.retain(|e| {
-                        !matches!(e, egui::Event::MouseWheel { modifiers, .. } if modifiers.command)
-                    });
-                });
-                ctx.request_repaint();
-                return;
-            }
-        }
-
-        // Handle keyboard navigation
-        let (prev_pressed, next_pressed) = ui.input(|i| {
-            let prev = i.key_pressed(egui::Key::ArrowLeft) || i.key_pressed(egui::Key::PageUp);
-            let next = i.key_pressed(egui::Key::ArrowRight) || i.key_pressed(egui::Key::PageDown);
-            (prev, next)
-        });
-
-        if prev_pressed && current_page > 0 {
-            if let Some(tab) = self.state.tab_mut(active_idx) {
-                if let TabKind::PdfViewer(ref mut vs) = tab.kind {
-                    vs.current_page = current_page - 1;
-                    vs.fitted = false;
-                }
-            }
-            ctx.request_repaint();
-            return;
-        }
-
-        if next_pressed && current_page + 1 < page_count {
-            if let Some(tab) = self.state.tab_mut(active_idx) {
-                if let TabKind::PdfViewer(ref mut vs) = tab.kind {
-                    vs.current_page = current_page + 1;
-                    vs.fitted = false;
-                }
-            }
-            ctx.request_repaint();
-            return;
-        }
-
         let display_w = img_w;
         let display_h = img_h;
+        let viewport_max_h = (available.y - 36.0).max(0.0);
 
         // Scrollable area for the page
-        egui::ScrollArea::both()
+        let mut scroll_area = egui::ScrollArea::both()
+            .id_salt(scroll_id)
             .auto_shrink([false, false])
-            .max_height(available.y - 36.0)
-            .show(ui, |ui| {
-                let content_size = egui::vec2(display_w, display_h);
-                let padding_x = ((ui.available_width() - content_size.x) / 2.0).max(0.0);
-                let padding_y = ((ui.available_height() - content_size.y) / 2.0).max(0.0);
+            .max_height(viewport_max_h);
 
-                if padding_y > 0.0 {
-                    ui.add_space(padding_y);
+        if let Some(pending) = nav_state.pending_scroll.take() {
+            let effective_viewport_h = if nav_state.last_viewport_h > 0.0 {
+                nav_state.last_viewport_h
+            } else {
+                viewport_max_h
+            };
+            let target_y = match pending {
+                PdfPendingScroll::Top => 0.0,
+                PdfPendingScroll::Bottom => (display_h - effective_viewport_h).max(0.0),
+            };
+            scroll_area = scroll_area.vertical_scroll_offset(target_y);
+        }
+
+        let scroll_output = scroll_area.show(ui, |ui| {
+            let content_size = egui::vec2(display_w, display_h);
+            let padding_x = ((ui.available_width() - content_size.x) / 2.0).max(0.0);
+            let padding_y = ((ui.available_height() - content_size.y) / 2.0).max(0.0);
+
+            if padding_y > 0.0 {
+                ui.add_space(padding_y);
+            }
+
+            ui.horizontal(|ui| {
+                if padding_x > 0.0 {
+                    ui.add_space(padding_x);
                 }
-
-                ui.horizontal(|ui| {
-                    if padding_x > 0.0 {
-                        ui.add_space(padding_x);
-                    }
-                    let sized = egui::load::SizedTexture::new(
-                        texture.id(),
-                        egui::Vec2::new(display_w, display_h),
-                    );
-                    ui.add(egui::Image::from_texture(sized));
-                });
+                let sized = egui::load::SizedTexture::new(
+                    texture.id(),
+                    egui::Vec2::new(display_w, display_h),
+                );
+                ui.add(egui::Image::from_texture(sized));
             });
+        });
+
+        nav_state.last_offset_y = scroll_output.state.offset.y;
+        nav_state.last_viewport_h = scroll_output.inner_rect.height();
+        nav_state.last_max_scroll_y =
+            (scroll_output.content_size.y - scroll_output.inner_rect.height()).max(0.0);
 
         // Navigation + metadata bar at the bottom
         ui.separator();
@@ -3811,9 +4053,10 @@ impl FerriteApp {
                 if let Some(tab) = self.state.tab_mut(active_idx) {
                     if let TabKind::PdfViewer(ref mut vs) = tab.kind {
                         vs.current_page = current_page.saturating_sub(1);
-                        vs.fitted = false;
                     }
                 }
+                nav_state.pending_scroll = Some(PdfPendingScroll::Top);
+                nav_state.wheel_accum = 0.0;
                 ctx.request_repaint();
             }
 
@@ -3827,9 +4070,10 @@ impl FerriteApp {
                 if let Some(tab) = self.state.tab_mut(active_idx) {
                     if let TabKind::PdfViewer(ref mut vs) = tab.kind {
                         vs.current_page = current_page + 1;
-                        vs.fitted = false;
                     }
                 }
+                nav_state.pending_scroll = Some(PdfPendingScroll::Top);
+                nav_state.wheel_accum = 0.0;
                 ctx.request_repaint();
             }
 
@@ -3848,6 +4092,8 @@ impl FerriteApp {
                     .color(ui.visuals().text_color().gamma_multiply(0.7)),
             );
         });
+
+        ui.data_mut(|d| d.insert_temp(nav_state_id, nav_state));
     }
 
     // ─────────────────────────────────────────────────────────────────────
@@ -4209,3 +4455,417 @@ fn append_spellcheck_diagnostics(
         ));
     }
 }
+
+#[cfg(test)]
+mod pdf_viewer_nav_tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    fn wheel_event(
+        unit: egui::MouseWheelUnit,
+        delta: egui::Vec2,
+        modifiers: egui::Modifiers,
+        phase: egui::TouchPhase,
+    ) -> egui::Event {
+        egui::Event::MouseWheel {
+            unit,
+            delta,
+            modifiers,
+            phase,
+        }
+    }
+
+    #[test]
+    fn extract_handles_line_page_and_point_units() {
+        let events = vec![
+            wheel_event(
+                egui::MouseWheelUnit::Line,
+                egui::vec2(0.0, -1.0),
+                egui::Modifiers::NONE,
+                egui::TouchPhase::Move,
+            ),
+            wheel_event(
+                egui::MouseWheelUnit::Page,
+                egui::vec2(0.0, -2.0),
+                egui::Modifiers::NONE,
+                egui::TouchPhase::Move,
+            ),
+            wheel_event(
+                egui::MouseWheelUnit::Point,
+                egui::vec2(0.0, 12.5),
+                egui::Modifiers::NONE,
+                egui::TouchPhase::Move,
+            ),
+        ];
+
+        let parsed = extract_pdf_wheel_input(&events, egui::Modifiers::NONE);
+        assert!((parsed.discrete_y - (-3.0)).abs() < 1e-4);
+        assert!((parsed.point_y - 12.5).abs() < 1e-4);
+        assert!(!parsed.gesture_ended);
+    }
+
+    #[test]
+    fn extract_rejects_modifiers_on_event_and_global() {
+        let modified_events = vec![
+            wheel_event(
+                egui::MouseWheelUnit::Line,
+                egui::vec2(0.0, -1.0),
+                egui::Modifiers::COMMAND,
+                egui::TouchPhase::Move,
+            ),
+            wheel_event(
+                egui::MouseWheelUnit::Line,
+                egui::vec2(0.0, -1.0),
+                egui::Modifiers::CTRL,
+                egui::TouchPhase::Move,
+            ),
+            wheel_event(
+                egui::MouseWheelUnit::Line,
+                egui::vec2(0.0, -1.0),
+                egui::Modifiers::SHIFT,
+                egui::TouchPhase::Move,
+            ),
+            wheel_event(
+                egui::MouseWheelUnit::Line,
+                egui::vec2(0.0, -1.0),
+                egui::Modifiers::ALT,
+                egui::TouchPhase::Move,
+            ),
+        ];
+        assert_eq!(
+            extract_pdf_wheel_input(&modified_events, egui::Modifiers::NONE),
+            PdfWheelFrameInput::default()
+        );
+
+        let unmodified = vec![wheel_event(
+            egui::MouseWheelUnit::Line,
+            egui::vec2(0.0, -1.0),
+            egui::Modifiers::NONE,
+            egui::TouchPhase::Move,
+        )];
+        for global_mod in [
+            egui::Modifiers::COMMAND,
+            egui::Modifiers::CTRL,
+            egui::Modifiers::SHIFT,
+            egui::Modifiers::ALT,
+        ] {
+            assert_eq!(
+                extract_pdf_wheel_input(&unmodified, global_mod),
+                PdfWheelFrameInput::default()
+            );
+        }
+    }
+
+    #[test]
+    fn extract_ignores_horizontal_dominant_noise_and_cancel_and_tracks_end() {
+        let events = vec![
+            // Horizontal dominant
+            wheel_event(
+                egui::MouseWheelUnit::Line,
+                egui::vec2(3.0, -2.0),
+                egui::Modifiers::NONE,
+                egui::TouchPhase::Move,
+            ),
+            // Equal magnitude (not strictly vertical-dominant)
+            wheel_event(
+                egui::MouseWheelUnit::Line,
+                egui::vec2(1.0, -1.0),
+                egui::Modifiers::NONE,
+                egui::TouchPhase::Move,
+            ),
+            // Sub-threshold noise
+            wheel_event(
+                egui::MouseWheelUnit::Point,
+                egui::vec2(0.0, 0.005),
+                egui::Modifiers::NONE,
+                egui::TouchPhase::Move,
+            ),
+            // Cancelled gesture
+            wheel_event(
+                egui::MouseWheelUnit::Line,
+                egui::vec2(0.0, -5.0),
+                egui::Modifiers::NONE,
+                egui::TouchPhase::Cancel,
+            ),
+            // TouchPhase::End with zero delta still sets gesture_ended
+            wheel_event(
+                egui::MouseWheelUnit::Point,
+                egui::Vec2::ZERO,
+                egui::Modifiers::NONE,
+                egui::TouchPhase::End,
+            ),
+        ];
+
+        let parsed = extract_pdf_wheel_input(&events, egui::Modifiers::NONE);
+        assert_eq!(parsed.discrete_y, 0.0);
+        assert_eq!(parsed.point_y, 0.0);
+        assert!(parsed.gesture_ended);
+    }
+
+    #[test]
+    fn decide_fitted_mode_turns_pages_and_clamps_bounds() {
+        let now = Instant::now();
+        let mut state = PdfScrollNavState {
+            last_offset_y: 0.0,
+            last_max_scroll_y: 0.0,
+            last_viewport_h: 800.0,
+            ..Default::default()
+        };
+
+        // Wheel down on page 0 -> page 1 (Top)
+        let down = PdfWheelFrameInput {
+            discrete_y: -1.0,
+            ..Default::default()
+        };
+        assert_eq!(
+            decide_pdf_wheel_page_turn(&mut state, down, now, 0, 3),
+            Some(PdfWheelPageTurn {
+                target_page: 1,
+                pending_scroll: PdfPendingScroll::Top,
+            })
+        );
+
+        // Consecutive discrete wheel tick 10ms later works without cooldown lag
+        assert_eq!(
+            decide_pdf_wheel_page_turn(&mut state, down, now + Duration::from_millis(10), 1, 3),
+            Some(PdfWheelPageTurn {
+                target_page: 2,
+                pending_scroll: PdfPendingScroll::Top,
+            })
+        );
+
+        // Clamped at last page (page 2 of 3)
+        assert_eq!(
+            decide_pdf_wheel_page_turn(&mut state, down, now + Duration::from_millis(20), 2, 3),
+            None
+        );
+
+        // Wheel up on page 2 -> page 1 (Top since page fits vertically)
+        let up = PdfWheelFrameInput {
+            discrete_y: 1.0,
+            ..Default::default()
+        };
+        assert_eq!(
+            decide_pdf_wheel_page_turn(&mut state, up, now + Duration::from_millis(30), 2, 3),
+            Some(PdfWheelPageTurn {
+                target_page: 1,
+                pending_scroll: PdfPendingScroll::Top,
+            })
+        );
+
+        // Clamped at first page (page 0)
+        assert_eq!(
+            decide_pdf_wheel_page_turn(&mut state, up, now + Duration::from_millis(40), 0, 3),
+            None
+        );
+
+        // Single-page PDF never turns
+        assert_eq!(decide_pdf_wheel_page_turn(&mut state, down, now, 0, 1), None);
+        assert_eq!(decide_pdf_wheel_page_turn(&mut state, up, now, 0, 1), None);
+
+        // Batched wheel events in one frame still step at most 1 page
+        let batched = PdfWheelFrameInput {
+            discrete_y: -3.0,
+            ..Default::default()
+        };
+        assert_eq!(
+            decide_pdf_wheel_page_turn(&mut state, batched, now + Duration::from_millis(50), 0, 5),
+            Some(PdfWheelPageTurn {
+                target_page: 1,
+                pending_scroll: PdfPendingScroll::Top,
+            })
+        );
+    }
+
+    #[test]
+    fn decide_zoomed_mode_scrolls_inside_page_and_flips_at_boundaries() {
+        let now = Instant::now();
+        let down = PdfWheelFrameInput {
+            discrete_y: -1.0,
+            ..Default::default()
+        };
+        let up = PdfWheelFrameInput {
+            discrete_y: 1.0,
+            ..Default::default()
+        };
+
+        // Mid-page (offset 200 of max 400): neither up nor down flips page
+        let mut mid = PdfScrollNavState {
+            last_offset_y: 200.0,
+            last_max_scroll_y: 400.0,
+            last_viewport_h: 600.0,
+            ..Default::default()
+        };
+        assert_eq!(decide_pdf_wheel_page_turn(&mut mid, down, now, 1, 3), None);
+        assert_eq!(decide_pdf_wheel_page_turn(&mut mid, up, now, 1, 3), None);
+
+        // At top (offset 0 of max 400): scrolling down stays on page; scrolling up flips to prev Bottom
+        let mut at_top = PdfScrollNavState {
+            last_offset_y: 0.0,
+            last_max_scroll_y: 400.0,
+            last_viewport_h: 600.0,
+            ..Default::default()
+        };
+        assert_eq!(
+            decide_pdf_wheel_page_turn(&mut at_top, down, now, 1, 3),
+            None
+        );
+        assert_eq!(
+            decide_pdf_wheel_page_turn(&mut at_top, up, now, 1, 3),
+            Some(PdfWheelPageTurn {
+                target_page: 0,
+                pending_scroll: PdfPendingScroll::Bottom,
+            })
+        );
+
+        // At bottom (offset 400 of max 400): scrolling up stays on page; scrolling down flips to next Top
+        let mut at_bottom = PdfScrollNavState {
+            last_offset_y: 400.0,
+            last_max_scroll_y: 400.0,
+            last_viewport_h: 600.0,
+            ..Default::default()
+        };
+        assert_eq!(
+            decide_pdf_wheel_page_turn(&mut at_bottom, up, now, 1, 3),
+            None
+        );
+        assert_eq!(
+            decide_pdf_wheel_page_turn(&mut at_bottom, down, now, 1, 3),
+            Some(PdfWheelPageTurn {
+                target_page: 2,
+                pending_scroll: PdfPendingScroll::Top,
+            })
+        );
+    }
+
+    #[test]
+    fn decide_trackpad_point_accumulation_cooldown_and_resets() {
+        let t0 = Instant::now();
+        let mut state = PdfScrollNavState {
+            last_offset_y: 0.0,
+            last_max_scroll_y: 0.0,
+            last_viewport_h: 800.0,
+            ..Default::default()
+        };
+
+        let small_down = PdfWheelFrameInput {
+            point_y: -12.0,
+            ..Default::default()
+        };
+
+        // Accumulate across frames until threshold (30.0)
+        assert_eq!(
+            decide_pdf_wheel_page_turn(&mut state, small_down, t0, 0, 5),
+            None
+        );
+        assert_eq!(
+            decide_pdf_wheel_page_turn(&mut state, small_down, t0 + Duration::from_millis(16), 0, 5),
+            None
+        );
+        assert_eq!(
+            decide_pdf_wheel_page_turn(&mut state, small_down, t0 + Duration::from_millis(32), 1, 5),
+            Some(PdfWheelPageTurn {
+                target_page: 2,
+                pending_scroll: PdfPendingScroll::Top,
+            })
+        );
+
+        // Inertia/tail events during cooldown (250ms) are suppressed
+        let big_down = PdfWheelFrameInput {
+            point_y: -50.0,
+            ..Default::default()
+        };
+        assert_eq!(
+            decide_pdf_wheel_page_turn(&mut state, big_down, t0 + Duration::from_millis(100), 2, 5),
+            None
+        );
+        assert_eq!(state.wheel_accum, 0.0);
+
+        // Swipe after cooldown succeeds
+        assert_eq!(
+            decide_pdf_wheel_page_turn(&mut state, big_down, t0 + Duration::from_millis(300), 2, 5),
+            Some(PdfWheelPageTurn {
+                target_page: 3,
+                pending_scroll: PdfPendingScroll::Top,
+            })
+        );
+
+        // Direction reversal resets accumulator
+        let t1 = t0 + Duration::from_millis(700);
+        assert_eq!(
+            decide_pdf_wheel_page_turn(
+                &mut state,
+                PdfWheelFrameInput {
+                    point_y: -20.0,
+                    ..Default::default()
+                },
+                t1,
+                3,
+                5
+            ),
+            None
+        );
+        assert_eq!(
+            decide_pdf_wheel_page_turn(
+                &mut state,
+                PdfWheelFrameInput {
+                    point_y: 20.0,
+                    ..Default::default()
+                },
+                t1 + Duration::from_millis(16),
+                3,
+                5
+            ),
+            None
+        );
+        assert!((state.wheel_accum - 20.0).abs() < 1e-4);
+
+        // gesture_ended clears sub-threshold accumulator
+        assert_eq!(
+            decide_pdf_wheel_page_turn(
+                &mut state,
+                PdfWheelFrameInput {
+                    point_y: 5.0,
+                    gesture_ended: true,
+                    ..Default::default()
+                },
+                t1 + Duration::from_millis(32),
+                3,
+                5
+            ),
+            None
+        );
+        assert_eq!(state.wheel_accum, 0.0);
+
+        // Idle timeout (> 300ms) resets accumulator before adding new delta
+        let t2 = t1 + Duration::from_millis(100);
+        assert_eq!(
+            decide_pdf_wheel_page_turn(
+                &mut state,
+                PdfWheelFrameInput {
+                    point_y: -25.0,
+                    ..Default::default()
+                },
+                t2,
+                3,
+                5
+            ),
+            None
+        );
+        assert_eq!(
+            decide_pdf_wheel_page_turn(
+                &mut state,
+                PdfWheelFrameInput {
+                    point_y: -15.0,
+                    ..Default::default()
+                },
+                t2 + Duration::from_millis(350),
+                3,
+                5
+            ),
+            None
+        );
+        assert!((state.wheel_accum - (-15.0)).abs() < 1e-4);
+    }
+}
+

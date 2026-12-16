@@ -38,8 +38,8 @@ PDF bytes → hayro_syntax::Pdf → page[i] → hayro::render(page, settings) �
 
 | Action | Trigger |
 |--------|---------|
-| Previous page | `◀` button, `ArrowLeft`, `PageUp` |
-| Next page | `▶` button, `ArrowRight`, `PageDown` |
+| Previous page | `◀` button, `ArrowLeft`, `PageUp`, `Mouse wheel up` (at top scroll boundary or fit-to-window) |
+| Next page | `▶` button, `ArrowRight`, `PageDown`, `Mouse wheel down` (at bottom scroll boundary or fit-to-window) |
 | Zoom | `Ctrl+Scroll` (0.5x–4.0x range) |
 
 ## Metadata Bar
