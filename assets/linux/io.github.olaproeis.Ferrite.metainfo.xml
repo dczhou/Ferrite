@@ -68,6 +68,15 @@
   <content_rating type="oars-1.1" />
 
   <releases>
+    <release version="0.3.7" date="2026-12-16">
+      <description>
+        <p>Mouse wheel page navigation and zoom preservation for Print Preview and PDF viewer tabs.</p>
+        <ul>
+          <li>Scrolling up or down with the mouse wheel over Print Preview and PDF viewer tabs now turns pages, with boundary-aware scrolling when zoomed in and trackpad smoothing</li>
+          <li>Turning pages now preserves the current zoom level across pages instead of re-fitting on every page change</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.3.6" date="2026-12-02">
       <description>
         <p>PDF export and print preview readability fixes plus a Print button in Print Preview.</p>

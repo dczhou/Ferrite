@@ -5,6 +5,14 @@ All notable changes to Ferrite will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.7] - 2026-12-16
+
+### Fixed
+
+#### Print preview and PDF viewer
+- **Mouse wheel page navigation** — Scrolling up or down with the mouse wheel over a Print Preview or PDF viewer tab now turns to the previous or next page (matching `ArrowLeft`/`ArrowRight` and `PageUp`/`PageDown`). When zoomed in past the viewport height, scrolling navigates within the current page first and turns pages once at the top/bottom scroll boundary (landing at the top of the next page or the bottom of the previous page). Precision trackpad (`Point`) input uses threshold accumulation and a short post-turn cooldown to prevent multi-page overshoots, and modified (`Ctrl`/`Shift`/`Alt`) or horizontal-dominant scroll events remain unaffected.
+- **Preserved zoom across page turns** — Turning pages via mouse wheel, keyboard, or the `◀`/`▶` toolbar buttons no longer resets `fitted` without resetting `zoom`, fixing zoom oscillation between pages and avoiding redundant double-renders on every page turn.
+
 ## [0.3.6] - 2026-12-02
 
 ### Fixed
@@ -1251,6 +1259,7 @@ Complete ground-up reimplementation of the text editor:
 
 ## Version History
 
+- **0.3.7** - Mouse wheel up/down page navigation in Print Preview and PDF viewer (with boundary-aware zoomed scrolling and preserved zoom across page turns). See [0.3.7](#037---2026-12-16).
 - **0.3.6** - Pure black PDF body text, reliable `**bold**` rendering (including CJK punctuation & table cells), and a Print button in Print Preview. See [0.3.6](#036---2026-12-02).
 - **0.3.5** - Self-signed Authenticode signing for Windows artifacts in CI, with the public certificate shipped alongside. See [0.3.5](#035---2026-12-02).
 - **0.3.4** - Correct table backgrounds in PDF/print preview: dark gray header band with white bold text, zebra-striped body rows, and a paint-state fix for every stroked shape. See [0.3.4](#034---2026-12-02).
@@ -1272,6 +1281,7 @@ Complete ground-up reimplementation of the text editor:
 - **0.2.0** - Major feature release (Split View, Mermaid, Minimap, Git integration, and more)
 - **0.1.0** - Initial public release
 
+[0.3.7]: https://github.com/dczhou/Ferrite/releases/tag/v0.3.7
 [0.3.6]: https://github.com/dczhou/Ferrite/releases/tag/v0.3.6
 [0.3.5]: https://github.com/dczhou/Ferrite/releases/tag/v0.3.5
 [0.3.4]: https://github.com/dczhou/Ferrite/releases/tag/v0.3.4
