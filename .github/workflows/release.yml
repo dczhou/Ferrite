@@ -25,6 +25,16 @@ on:
   push:
     tags:
       - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to attach macOS ARM64 artifacts to (e.g. v0.3.7)'
+        required: true
+        type: string
+      source_run_id:
+        description: 'Workflow run ID containing ferrite-macos-arm64 and ferrite-macos-arm64-dmg artifacts'
+        required: true
+        type: string
 
 env:
   CARGO_TERM_COLOR: always
@@ -32,6 +42,7 @@ env:
 jobs:
   build-windows:
     name: Build Windows
+    if: ${{ github.event_name == 'push' }}
     runs-on: windows-latest
     env:
       SIGN_PFX_BASE64: ${{ secrets.WINDOWS_SIGNING_PFX_BASE64 }}
@@ -240,7 +251,7 @@ jobs:
   sign-windows:
     name: Sign Windows Artifacts
     needs: [build-windows]
-    if: ${{ vars.SIGNPATH_ENABLED == 'true' }}
+    if: ${{ github.event_name == 'push' && vars.SIGNPATH_ENABLED == 'true' }}
     runs-on: ubuntu-latest
     permissions:
       id-token: write   # Required for SignPath trusted build verification (OIDC)
@@ -290,6 +301,7 @@ jobs:
 
   build-linux:
     name: Build Linux
+    if: ${{ github.event_name == 'push' }}
     runs-on: ubuntu-22.04  # Use 22.04 for wider glibc compatibility
     
     steps:
@@ -349,6 +361,7 @@ jobs:
 
   build-macos-arm64:
     name: Build macOS (Apple Silicon)
+    if: ${{ github.event_name == 'push' }}
     runs-on: macos-latest  # macos-latest is ARM64 (Apple Silicon)
     
     steps:
@@ -415,7 +428,7 @@ jobs:
     # downgrading a signed release to unsigned.
     # macOS ARM64 is attached in a separate downstream job so macOS runner queue
     # timeouts never cause GitHub Actions to skip release creation.
-    if: ${{ always() && needs.build-windows.result == 'success' && (needs.sign-windows.result == 'success' || needs.sign-windows.result == 'skipped') && needs.build-linux.result == 'success' }}
+    if: ${{ always() && github.event_name == 'push' && needs.build-windows.result == 'success' && (needs.sign-windows.result == 'success' || needs.sign-windows.result == 'skipped') && needs.build-linux.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -506,9 +519,12 @@ jobs:
   publish-macos-arm64:
     name: Attach macOS (Apple Silicon) Artifacts
     needs: [build-macos-arm64, release]
-    if: ${{ needs.build-macos-arm64.result == 'success' && needs.release.result == 'success' }}
+    # `always()` is required so a skipped `sign-windows` job upstream of
+    # `release` does not transitively skip this job on tag pushes.
+    if: ${{ always() && ((github.event_name == 'push' && needs.build-macos-arm64.result == 'success' && needs.release.result == 'success') || github.event_name == 'workflow_dispatch') }}
     runs-on: ubuntu-latest
     permissions:
+      actions: read
       contents: write
 
     steps:
@@ -516,17 +532,22 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: ferrite-macos-arm64
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: ${{ inputs.source_run_id || github.run_id }}
 
       - name: Download macOS ARM64 DMG
         uses: actions/download-artifact@v4
         with:
           name: ferrite-macos-arm64-dmg
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: ${{ inputs.source_run_id || github.run_id }}
 
       - name: Attach macOS ARM64 artifacts to Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
         run: |
-          gh release upload "${{ github.ref_name }}" \
+          gh release upload "$RELEASE_TAG" \
             ferrite-macos-arm64.dmg \
             ferrite-macos-arm64.tar.gz \
             --repo "${{ github.repository }}" \
