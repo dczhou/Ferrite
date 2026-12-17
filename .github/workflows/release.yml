@@ -400,52 +400,6 @@ jobs:
           name: ferrite-macos-arm64-dmg
           path: ferrite-macos-arm64.dmg
 
-  build-macos-intel:
-    name: Build macOS (Intel)
-    runs-on: macos-latest  # ARM64 runner; cross-compile to x86_64 below. macos-14 is retired.
-    
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Install Rust with Intel target (MSRV from rust-toolchain.toml)
-        uses: dtolnay/rust-toolchain@1.92.0
-        with:
-          targets: x86_64-apple-darwin
-
-      - name: Install cargo-bundle
-        # 0.12.0 pulls sigstore 0.14.0, which does not compile on Rust 1.92.
-        # 0.10.0 is the crate that packaged v0.3.0; --locked keeps that resolution.
-        run: cargo install cargo-bundle --version 0.10.0 --locked
-
-      - name: Build release bundle for Intel
-        run: cargo bundle --release --target x86_64-apple-darwin
-
-      - name: Create release archive
-        run: |
-          mkdir release
-          cp -R target/x86_64-apple-darwin/release/bundle/osx/Ferrite.app release/
-          tar -czvf ferrite-macos-x64.tar.gz -C release .
-
-      - name: Create DMG installer
-        run: |
-          mkdir -p dmg-staging
-          cp -R target/x86_64-apple-darwin/release/bundle/osx/Ferrite.app dmg-staging/
-          ln -s /Applications dmg-staging/Applications
-          hdiutil create -volname "Ferrite" -srcfolder dmg-staging -ov -format UDZO "ferrite-macos-x64.dmg"
-
-      - name: Upload tar.gz artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: ferrite-macos-x64
-          path: ferrite-macos-x64.tar.gz
-
-      - name: Upload DMG artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: ferrite-macos-x64-dmg
-          path: ferrite-macos-x64.dmg
-
   # NOTE: musl static build disabled - GUI apps with font rendering (freetype, fontconfig)
   # and graphics (X11/Wayland) dependencies cannot be easily built as static musl binaries.
   # The glibc build (Ubuntu 22.04) provides good compatibility across Linux distributions.
@@ -455,11 +409,11 @@ jobs:
   # block from docs/github-release-checklist.md into the release description (#130).
   release:
     name: Create Release
-    needs: [build-windows, sign-windows, build-linux, build-macos-arm64, build-macos-intel]
+    needs: [build-windows, sign-windows, build-linux, build-macos-arm64]
     # A skipped sign-windows job means "publish unsigned Windows artifacts";
     # a failed signing job still blocks the release rather than silently
     # downgrading a signed release to unsigned.
-    if: ${{ !cancelled() && needs.build-windows.result == 'success' && (needs.sign-windows.result == 'success' || needs.sign-windows.result == 'skipped') && needs.build-linux.result == 'success' && needs.build-macos-arm64.result == 'success' && needs.build-macos-intel.result == 'success' }}
+    if: ${{ !cancelled() && needs.build-windows.result == 'success' && (needs.sign-windows.result == 'success' || needs.sign-windows.result == 'skipped') && needs.build-linux.result == 'success' && needs.build-macos-arm64.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -506,16 +460,6 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: ferrite-macos-arm64-dmg
-
-      - name: Download macOS Intel artifact
-        uses: actions/download-artifact@v4
-        with:
-          name: ferrite-macos-x64
-
-      - name: Download macOS Intel DMG
-        uses: actions/download-artifact@v4
-        with:
-          name: ferrite-macos-x64-dmg
 
       - name: Download signed PortableApps installer
         if: ${{ needs.sign-windows.result == 'success' }}
@@ -566,7 +510,5 @@ jobs:
             ferrite-editor.x86_64.rpm
             ferrite-macos-arm64.dmg
             ferrite-macos-arm64.tar.gz
-            ferrite-macos-x64.dmg
-            ferrite-macos-x64.tar.gz
             FerriteMDPortable_*_English.paf.exe
             ferrite-windows-x64-setup.exe
