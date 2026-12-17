@@ -413,7 +413,10 @@ jobs:
     # A skipped sign-windows job means "publish unsigned Windows artifacts";
     # a failed signing job still blocks the release rather than silently
     # downgrading a signed release to unsigned.
-    if: ${{ !cancelled() && needs.build-windows.result == 'success' && (needs.sign-windows.result == 'success' || needs.sign-windows.result == 'skipped') && needs.build-linux.result == 'success' && needs.build-macos-arm64.result == 'success' }}
+    # A queue-cancelled macOS ARM64 runner timeout does not block publishing
+    # Windows + Linux; when macOS ARM64 succeeds (or is re-run later), its
+    # artifacts are attached automatically.
+    if: ${{ always() && !cancelled() && needs.build-windows.result == 'success' && (needs.sign-windows.result == 'success' || needs.sign-windows.result == 'skipped') && needs.build-linux.result == 'success' && (needs.build-macos-arm64.result == 'success' || needs.build-macos-arm64.result == 'cancelled' || needs.build-macos-arm64.result == 'skipped') }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -452,11 +455,13 @@ jobs:
           name: ferrite-linux-rpm
 
       - name: Download macOS ARM64 artifact
+        if: ${{ needs.build-macos-arm64.result == 'success' }}
         uses: actions/download-artifact@v4
         with:
           name: ferrite-macos-arm64
 
       - name: Download macOS ARM64 DMG
+        if: ${{ needs.build-macos-arm64.result == 'success' }}
         uses: actions/download-artifact@v4
         with:
           name: ferrite-macos-arm64-dmg
@@ -501,6 +506,7 @@ jobs:
           draft: false
           prerelease: ${{ contains(github.ref_name, '-') }}
           generate_release_notes: true
+          fail_on_unmatched_files: false
           files: |
             assets/windows/ferrite-code-signing.cer
             ferrite-portable-windows-x64.zip
