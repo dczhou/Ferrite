@@ -4647,7 +4647,9 @@ fn render_heading(
     }
 
     let preview_locked = crate::markdown::preview_locked_from_ui(ui);
+    let enter_pressed = take_block_commit_enter(ui, session, block_ref, true);
     let available_width = ui.available_width();
+    let heading_color = colors.heading;
     let (has_focus, selection) = ui
         .horizontal(|ui| {
             ui.set_max_width(available_width);
@@ -4660,19 +4662,39 @@ fn render_heading(
                 .unwrap_or(0);
             let _ = queue_boundary_arrow_nav_if_needed(ui, widget_id, text_char_len);
 
+            let font_family_clone = font_family.clone();
+            let mut layouter = move |ui: &egui::Ui, buf: &dyn egui::TextBuffer, wrap_width: f32| {
+                let text = buf.as_str();
+                let mut job = egui::text::LayoutJob::default();
+                job.wrap.max_width = wrap_width;
+                job.append(
+                    text,
+                    0.0,
+                    egui::text::TextFormat {
+                        font_id: FontId::new(font_size, font_family_clone.clone()),
+                        color: heading_color,
+                        ..Default::default()
+                    },
+                );
+                ui.fonts_mut(|f| f.layout_job(job))
+            };
+
             let mut output = {
                 let block_state = session
                     .blocks
                     .get_mut(&block_ref)
                     .expect("heading block initialized above");
-                TextEdit::singleline(&mut block_state.text)
+                TextEdit::multiline(&mut block_state.text)
                     .id(widget_id)
                     .font(FontId::new(font_size, font_family))
-                    .text_color(colors.heading)
+                    .text_color(heading_color)
                     .frame(egui::Frame::NONE)
                     .margin(egui::vec2(0.0, 0.0))
                     .desired_width(ui.available_width())
+                    .desired_rows(1)
+                    .return_key(None)
                     .interactive(!preview_locked)
+                    .layouter(&mut layouter)
                     .show(ui)
             };
 
@@ -4701,8 +4723,16 @@ fn render_heading(
                 && (response.clicked()
                     || (response.hovered() && ui.input(|i| i.pointer.primary_pressed())))
             {
-                let cursor_idx =
-                    heading_click_cursor(ui, response, &buffer_snapshot, font_size, editor_font);
+                let cursor_idx = ui
+                    .ctx()
+                    .input(|i| i.pointer.interact_pos())
+                    .map(|click_pos| {
+                        output
+                            .galley
+                            .cursor_from_pos(click_pos - output.galley_pos)
+                            .index
+                            .min(buffer_snapshot.chars().count())
+                    });
                 session_switch_to_ui(
                     ui,
                     session,
@@ -4742,7 +4772,8 @@ fn render_heading(
             store_arrow_nav_row_cache(ui, widget_id, &output.galley, cursor_idx);
 
             if response.changed() && !preview_locked {
-                if let Some(text) = session.blocks.get(&block_ref).map(|s| s.text.clone()) {
+                if let Some(raw_text) = session.blocks.get(&block_ref).map(|s| s.text.clone()) {
+                    let text = collapse_heading_newlines(&raw_text);
                     session.on_text_changed(block_ref, text);
                 }
             }
@@ -4753,7 +4784,10 @@ fn render_heading(
                     commit_session_block(&ctx, block, state, source, edit_state);
                 };
 
-            if session.active == Some(block_ref) && response.lost_focus() {
+            if enter_pressed {
+                session.close_active_ui(ui, CommitPolicy::SaveIfDirty, &mut commit_heading);
+                handoff_arrow_nav_after_edit_exit(ui, block_ref);
+            } else if session.active == Some(block_ref) && response.lost_focus() {
                 session.close_active_ui(ui, CommitPolicy::SaveIfDirty, &mut commit_heading);
                 remember_arrow_nav_sel(ui, block_ref);
             }
@@ -9016,10 +9050,20 @@ fn render_styled_inline(
 // Source Synchronization
 // Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
 
+/// Collapse line breaks into spaces so a heading buffer stays single-line
+/// even if multi-line text is pasted into its wrapping `TextEdit::multiline`.
+fn collapse_heading_newlines(text: &str) -> String {
+    if !text.contains(['\r', '\n']) {
+        return text.to_string();
+    }
+    text.replace("\r\n", " ").replace(['\r', '\n'], " ")
+}
+
 /// Format a heading back to markdown.
 fn format_heading(text: &str, level: HeadingLevel) -> String {
     let prefix = "#".repeat(level as usize);
-    format!("{} {}", prefix, text.trim())
+    let single_line = collapse_heading_newlines(text);
+    format!("{} {}", prefix, single_line.trim())
 }
 
 /// Update a single line in the source.
@@ -12258,5 +12302,156 @@ mod tests {
             now,
             now + Duration::from_millis(500)
         ));
+    }
+
+    #[test]
+    fn test_format_heading_collapses_newlines() {
+        assert_eq!(
+            format_heading("Line 1\nLine 2\r\nLine 3", HeadingLevel::H3),
+            "### Line 1 Line 2 Line 3"
+        );
+    }
+
+    #[test]
+    fn long_headings_wrap_within_rendered_viewport() {
+        fn collect_galleys(output: &egui::FullOutput) -> Vec<(egui::Pos2, std::sync::Arc<egui::Galley>)> {
+            fn walk(
+                shape: &egui::Shape,
+                out: &mut Vec<(egui::Pos2, std::sync::Arc<egui::Galley>)>,
+            ) {
+                match shape {
+                    egui::Shape::Text(text) => out.push((text.pos, text.galley.clone())),
+                    egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| walk(s, out)),
+                    _ => {}
+                }
+            }
+            let mut out = Vec::new();
+            for clipped in &output.shapes {
+                walk(&clipped.shape, &mut out);
+            }
+            out
+        }
+
+        let viewport_w = 420.0;
+        let cjk_h3 = "1. [器件超额使用] Chopper 栅极升压输出电容 C_BST_CHOP_OUT1 耐压仅 10 V，但实际直流偏置超过额定值并需要自动换行显示";
+        let ascii_h2 = "Long English heading title that must wrap cleanly inside a narrow rendered preview viewport";
+        let short_h2 = "Short";
+        let doc = format!("## {short_h2}\n\n## {ascii_h2}\n\n### {cjk_h3}\n");
+
+        for preview_locked in [false, true] {
+            let ctx = egui::Context::default();
+            crate::fonts::setup_fonts_lazy(&ctx);
+            let mut content = doc.clone();
+            let mut last_galleys = Vec::new();
+
+            for _ in 0..3 {
+                let output = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(viewport_w, 600.0),
+                        )),
+                        ..Default::default()
+                    },
+                    |ctx| {
+                        egui::CentralPanel::default().show_inside(ctx, |ui| {
+                            MarkdownEditor::new(&mut content)
+                                .mode(EditorMode::Rendered)
+                                .font_size(14.0)
+                                .preview_locked(preview_locked)
+                                .id(egui::Id::new(("heading_wrap_test", preview_locked)))
+                                .show(ui);
+                        });
+                    },
+                );
+                last_galleys = collect_galleys(&output);
+            }
+
+            for needle in [ascii_h2, cjk_h3] {
+                let (pos, galley) = last_galleys
+                    .iter()
+                    .find(|(_, g)| g.text().contains(needle))
+                    .unwrap_or_else(|| {
+                        panic!("missing heading galley for {needle:?} (locked={preview_locked})")
+                    });
+                assert!(
+                    galley.rows.len() > 1,
+                    "expected heading to wrap into multiple rows (locked={preview_locked}): rows={} width={} text={needle:?}",
+                    galley.rows.len(),
+                    galley.size().x,
+                );
+                assert!(
+                    pos.x + galley.size().x <= viewport_w + 1.0,
+                    "heading overflowed viewport (locked={preview_locked}): pos.x={} size.x={} viewport_w={viewport_w} text={needle:?}",
+                    pos.x,
+                    galley.size().x,
+                );
+            }
+
+            let (_, short_galley) = last_galleys
+                .iter()
+                .find(|(_, g)| g.text() == short_h2)
+                .unwrap_or_else(|| panic!("missing short heading galley (locked={preview_locked})"));
+            assert_eq!(
+                short_galley.rows.len(),
+                1,
+                "short heading must remain a single row (locked={preview_locked})"
+            );
+        }
+    }
+
+    #[test]
+    fn wrapped_heading_enter_and_paste_stay_single_line() {
+        let doc = "### Heading that wraps across lines when narrow enough to edit safely\n\nFollowing paragraph stays intact.\n";
+        let initial_lines = doc.lines().count();
+
+        for enter_modifiers in [egui::Modifiers::NONE, egui::Modifiers::SHIFT] {
+            let mut editor = RenderedTabHarness::new(doc);
+            editor.click_text("Heading");
+            assert!(editor.active_block().is_some(), "click must activate heading");
+            editor.type_text("Z");
+            editor.press(Key::Enter, enter_modifiers);
+            editor.idle(3);
+
+            assert_eq!(
+                editor.active_block(),
+                None,
+                "Enter ({enter_modifiers:?}) must commit and leave heading"
+            );
+            assert_eq!(
+                editor.content().lines().count(),
+                initial_lines,
+                "Enter ({enter_modifiers:?}) must not add lines: {:?}",
+                editor.content()
+            );
+            let first_line = editor.content().lines().next().expect("heading line");
+            assert!(
+                first_line.starts_with("### ") && first_line.contains('Z'),
+                "typed char missing on heading line ({enter_modifiers:?}): {first_line:?}"
+            );
+            assert!(editor.content().ends_with("\n\nFollowing paragraph stays intact.\n"));
+        }
+
+        let mut editor = RenderedTabHarness::new(doc);
+        editor.click_text("Heading");
+        editor.frame(
+            vec![egui::Event::Paste("Alpha\nBeta\r\nGamma".to_string())],
+            egui::Modifiers::NONE,
+        );
+        editor.press(Key::Enter, egui::Modifiers::NONE);
+        editor.idle(3);
+
+        assert_eq!(
+            editor.content().lines().count(),
+            initial_lines,
+            "pasting multiline text into a heading must keep single-line source: {:?}",
+            editor.content()
+        );
+        let first_line = editor.content().lines().next().expect("heading line");
+        assert!(
+            first_line.contains("Alpha Beta Gamma"),
+            "pasted newlines should collapse to spaces: {first_line:?}"
+        );
+        assert!(editor.content().ends_with("\n\nFollowing paragraph stays intact.\n"));
     }
 }
