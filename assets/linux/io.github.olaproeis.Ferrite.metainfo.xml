@@ -68,6 +68,15 @@
   <content_rating type="oars-1.1" />
 
   <releases>
+    <release version="0.3.8" date="2026-12-19">
+      <description>
+        <p>Automatic line wrapping for long headings in Rendered Preview and Split Preview.</p>
+        <ul>
+          <li>Long headings now wrap automatically within the available page width instead of clipping horizontally at the right edge</li>
+          <li>Preserves single-line heading editing semantics for Enter, Shift+Enter, multi-line pastes, and click cursor placement across wrapped rows</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.3.7" date="2026-12-16">
       <description>
         <p>Mouse wheel page navigation and zoom preservation for Print Preview and PDF viewer tabs.</p>

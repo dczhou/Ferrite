@@ -5,6 +5,13 @@ All notable changes to Ferrite will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.8] - 2026-12-19
+
+### Fixed
+
+#### Rendered preview and split preview
+- **Automatic line wrapping for long headings** — Headings (`#`–`######`, Setext, and HTML headings) in Rendered Preview and Split Preview now wrap automatically within the available pane width instead of clipping horizontally at the right edge. Single-line heading editing semantics are preserved (`Enter` / `Shift+Enter` commit and exit without inserting line breaks, multi-line pastes collapse newlines to spaces, short headings stay one row tall, and click-to-focus maps accurately onto wrapped lines).
+
 ## [0.3.7] - 2026-12-16
 
 ### Fixed
@@ -1259,6 +1266,7 @@ Complete ground-up reimplementation of the text editor:
 
 ## Version History
 
+- **0.3.8** - Automatic line wrapping for long headings in Rendered Preview and Split Preview (preserving single-line heading editing semantics). See [0.3.8](#038---2026-12-19).
 - **0.3.7** - Mouse wheel up/down page navigation in Print Preview and PDF viewer (with boundary-aware zoomed scrolling and preserved zoom across page turns). See [0.3.7](#037---2026-12-16).
 - **0.3.6** - Pure black PDF body text, reliable `**bold**` rendering (including CJK punctuation & table cells), and a Print button in Print Preview. See [0.3.6](#036---2026-12-02).
 - **0.3.5** - Self-signed Authenticode signing for Windows artifacts in CI, with the public certificate shipped alongside. See [0.3.5](#035---2026-12-02).
@@ -1281,6 +1289,7 @@ Complete ground-up reimplementation of the text editor:
 - **0.2.0** - Major feature release (Split View, Mermaid, Minimap, Git integration, and more)
 - **0.1.0** - Initial public release
 
+[0.3.8]: https://github.com/dczhou/Ferrite/releases/tag/v0.3.8
 [0.3.7]: https://github.com/dczhou/Ferrite/releases/tag/v0.3.7
 [0.3.6]: https://github.com/dczhou/Ferrite/releases/tag/v0.3.6
 [0.3.5]: https://github.com/dczhou/Ferrite/releases/tag/v0.3.5
