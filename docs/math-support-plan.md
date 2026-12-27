@@ -1,7 +1,7 @@
 # TeX Math Support Plan
 
 > **Project:** Add LaTeX/TeX math rendering to Ferrite  
-> **Status:** Planning  
+> **Status:** Implemented (native egui math module, `pulldown-latex` parser)  
 > **Target Version:** v0.4.0  
 > **Created:** 2025-01-12
 
@@ -532,3 +532,4 @@ This would be evaluated after v0.4.0 based on implementation quality and communi
 | Date | Change |
 |------|--------|
 | 2025-01-12 | Initial planning document |
+| 2026-12-27 | Implemented native pure-Rust math rendering in `src/markdown/math/` (comrak `math_dollars` + `pulldown-latex` events + TeX box layout + DejaVu Math TeX Gyre font + MathML HTML export) |

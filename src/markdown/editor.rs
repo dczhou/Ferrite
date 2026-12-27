@@ -2538,6 +2538,22 @@ fn render_node_with_structural_keys(
         MarkdownNodeType::ThematicBreak => {
             render_thematic_break(ui, colors);
         }
+        MarkdownNodeType::Math { literal, display } => {
+            render_math_display_block(
+                ui,
+                node,
+                literal,
+                *display,
+                source,
+                edit_state,
+                session,
+                colors,
+                font_size,
+                editor_font,
+                indent_level,
+                true,
+            );
+        }
         MarkdownNodeType::Table { .. } => {
             render_table(
                 ui,
@@ -2780,6 +2796,22 @@ fn render_node(
         }
         MarkdownNodeType::ThematicBreak => {
             render_thematic_break(ui, colors);
+        }
+        MarkdownNodeType::Math { literal, display } => {
+            render_math_display_block(
+                ui,
+                node,
+                literal,
+                *display,
+                source,
+                edit_state,
+                session,
+                colors,
+                font_size,
+                editor_font,
+                indent_level,
+                false,
+            );
         }
         MarkdownNodeType::Table { .. } => {
             render_table(
@@ -4827,6 +4859,310 @@ fn render_heading(
 /// Images are included because `paint_formatted_block_display` uses
 /// `parse_inline_markdown`, which only shows the table-cell fallback
 /// (icon + alt) and never calls [`render_image`].
+/// Render a block-level LaTeX math node (`$$...$$` or ```` ```math ````).
+///
+/// Display state: centered typeset formula via native egui layout.
+/// Click-to-edit: switches to session-backed Markdown source editing (same
+/// commit, live write-through, undo, Escape, and preview-lock rules as formatted
+/// paragraphs), seeding from the original source lines.
+fn render_math_display_block(
+    ui: &mut Ui,
+    node: &MarkdownNode,
+    literal: &str,
+    display: bool,
+    source: &mut String,
+    edit_state: &mut EditState,
+    session: &mut RenderedEditSession,
+    colors: &EditorColors,
+    font_size: f32,
+    editor_font: &EditorFont,
+    indent_level: usize,
+    structural: bool,
+) {
+    let block_ref = BlockRef::FormattedParagraph {
+        line: node.start_line,
+        structural,
+    };
+    let cold_text = extract_paragraph_content(source, node.start_line, node.end_line);
+    let node_id = edit_state.add_node(cold_text.clone(), node.start_line, node.end_line);
+    ensure_formatted_block_initialized(session, block_ref, cold_text.clone());
+    reset_session_block_if_locked(ui, session, block_ref, &cold_text);
+
+    let preview_locked = crate::markdown::preview_locked_from_ui(ui);
+    let editing = session
+        .blocks
+        .get(&block_ref)
+        .map(|s| s.formatted_editing)
+        .unwrap_or(false)
+        && !preview_locked;
+    let font_family = fonts::get_styled_font_family(false, false, editor_font);
+    let base_indent = 4.0 + indent_level as f32 * 20.0;
+
+    if editing {
+        let available_width = ui.available_width();
+        let (has_focus, selection) = ui
+            .horizontal(|ui| {
+                ui.set_max_width(available_width);
+                ui.add_space(base_indent);
+                render_session_formatted_edit_text(
+                    ui,
+                    block_ref,
+                    session,
+                    source,
+                    edit_state,
+                    font_size,
+                    font_family,
+                    colors.text,
+                    0.0,
+                    editor_font,
+                    false,
+                )
+            })
+            .inner;
+        if has_focus {
+            edit_state.set_focus(node_id, selection);
+        }
+        ui.add_space(PARAGRAPH_TRAILING_SPACE_Y);
+        return;
+    }
+
+    let available_width = ui.available_width();
+    ui.horizontal(|ui| {
+        ui.set_max_width(available_width);
+        ui.add_space(base_indent);
+        ui.set_max_width((available_width - base_indent - 4.0).max(60.0));
+        if display {
+            let resp = crate::markdown::math::render_display_math_widget(
+                ui,
+                literal,
+                font_size,
+                editor_font,
+                colors.text,
+                colors.link,
+            );
+            note_session_active_clicked(ui, block_ref, session, &resp);
+            if resp.clicked() {
+                enter_math_paragraph_edit(
+                    ui, block_ref, session, source, edit_state, &cold_text, 0,
+                );
+            }
+        } else {
+            let resp = crate::markdown::math::render_inline_math_widget(
+                ui,
+                literal,
+                font_size,
+                editor_font,
+                colors.text,
+                colors.link,
+            );
+            if resp.clicked() {
+                ui.ctx().data_mut(|d| {
+                    d.insert_temp(
+                        egui::Id::new("ferrite_math_clicked_literal"),
+                        literal.to_owned(),
+                    )
+                });
+            }
+        }
+    });
+    ui.add_space(PARAGRAPH_TRAILING_SPACE_Y);
+}
+
+/// Enter raw Markdown editing for a paragraph containing math, placing the caret
+/// at `cursor_char` in the raw paragraph text.
+fn enter_math_paragraph_edit(
+    ui: &mut Ui,
+    block_ref: BlockRef,
+    session: &mut RenderedEditSession,
+    source: &mut String,
+    edit_state: &mut EditState,
+    cold_text: &str,
+    cursor_char: usize,
+) {
+    if crate::markdown::preview_locked_from_ui(ui) {
+        return;
+    }
+    ensure_formatted_block_initialized(session, block_ref, cold_text.to_string());
+    let max_cursor = session
+        .blocks
+        .get(&block_ref)
+        .map(|s| s.text.chars().count())
+        .unwrap_or(cursor_char);
+    session_switch_to_ui(
+        ui,
+        session,
+        block_ref,
+        PendingActivation {
+            cursor_char_index: Some(cursor_char.min(max_cursor)),
+            request_focus: true,
+        },
+        source,
+        edit_state,
+    );
+    if let Some(state) = session.blocks.get_mut(&block_ref) {
+        state.formatted_editing = true;
+    }
+    mark_session_active_clicked_if_clicked(ui);
+}
+
+/// Render a paragraph that mixes prose and inline `$...$` math: in display mode
+/// renders AST inline flow (prose, bold, links, inline formulas on a shared
+/// baseline); on click switches to the formatted-paragraph Markdown editor.
+fn render_paragraph_with_math(
+    ui: &mut Ui,
+    node: &MarkdownNode,
+    source: &mut String,
+    edit_state: &mut EditState,
+    session: &mut RenderedEditSession,
+    colors: &EditorColors,
+    font_size: f32,
+    editor_font: &EditorFont,
+    indent_level: usize,
+    paragraph_indent: ParagraphIndent,
+    structural: bool,
+) {
+    let block_ref = BlockRef::FormattedParagraph {
+        line: node.start_line,
+        structural,
+    };
+    let cold_text = extract_paragraph_content(source, node.start_line, node.end_line);
+    let node_id = edit_state.add_node(cold_text.clone(), node.start_line, node.end_line);
+    ensure_formatted_block_initialized(session, block_ref, cold_text.clone());
+    reset_session_block_if_locked(ui, session, block_ref, &cold_text);
+
+    let preview_locked = crate::markdown::preview_locked_from_ui(ui);
+    let editing = session
+        .blocks
+        .get(&block_ref)
+        .map(|s| s.formatted_editing)
+        .unwrap_or(false)
+        && !preview_locked;
+    let font_family = fonts::get_styled_font_family(false, false, editor_font);
+    let base_indent = 4.0 + indent_level as f32 * 20.0;
+    let cjk_indent = if indent_level == 0 {
+        paragraph_indent.to_pixels(font_size).unwrap_or(0.0)
+    } else {
+        0.0
+    };
+
+    if editing {
+        let available_width = ui.available_width();
+        let (has_focus, selection) = ui
+            .horizontal(|ui| {
+                ui.set_max_width(available_width);
+                ui.add_space(base_indent);
+                render_session_formatted_edit_text(
+                    ui,
+                    block_ref,
+                    session,
+                    source,
+                    edit_state,
+                    font_size,
+                    font_family,
+                    colors.text,
+                    cjk_indent,
+                    editor_font,
+                    false,
+                )
+            })
+            .inner;
+        if has_focus {
+            edit_state.set_focus(node_id, selection);
+        }
+        return;
+    }
+
+    let available_width = ui.available_width();
+    ui.ctx()
+        .data_mut(|d| d.remove_temp::<String>(egui::Id::new("ferrite_math_clicked_literal")));
+    let flow = ui.horizontal(|ui| {
+        ui.set_max_width(available_width);
+        ui.add_space(base_indent + cjk_indent);
+        ui.with_layout(
+            egui::Layout::left_to_right(egui::Align::Center).with_main_wrap(true),
+            |ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
+                for child in &node.children {
+                    render_inline_node(
+                        ui,
+                        child,
+                        source,
+                        edit_state,
+                        colors,
+                        font_size,
+                        editor_font,
+                        TextStyle::new(),
+                    );
+                }
+            },
+        );
+    });
+    let display_rect = flow.response.rect;
+
+    if !preview_locked {
+        let clicked_literal = ui
+            .ctx()
+            .data_mut(|d| d.remove_temp::<String>(egui::Id::new("ferrite_math_clicked_literal")));
+        if let Some(lit) = clicked_literal {
+            let needle_raw = format!("${}$", lit);
+            let needle_trim = format!("${}$", lit.trim());
+            let cursor_char = cold_text
+                .find(&needle_raw)
+                .or_else(|| cold_text.find(&needle_trim))
+                .map(|b| cold_text[..b].chars().count())
+                .unwrap_or(0);
+            enter_math_paragraph_edit(
+                ui,
+                block_ref,
+                session,
+                source,
+                edit_state,
+                &cold_text,
+                cursor_char,
+            );
+            return;
+        }
+    }
+
+    // Clicking plain prose around math also enters Markdown source editing.
+    let prose_clicked = ui.ctx().input(|i| {
+        i.pointer.primary_clicked()
+            && i.pointer
+                .interact_pos()
+                .is_some_and(|p| display_rect.contains(p))
+    });
+    if display_rect.contains(ui.ctx().input(|i| i.pointer.hover_pos()).unwrap_or(egui::Pos2::ZERO))
+        && !preview_locked
+    {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::Text);
+    }
+    if prose_clicked && !preview_locked {
+        let link_consumed = ui.memory(|m| {
+            m.data
+                .get_temp::<bool>(egui::Id::new("link_click_consumed_this_frame"))
+                .unwrap_or(false)
+        });
+        if !link_consumed {
+            let raw_len = cold_text.chars().count();
+            let rel_x = ui
+                .ctx()
+                .input(|i| i.pointer.interact_pos())
+                .map(|p| (p.x - display_rect.min.x - base_indent - cjk_indent).max(0.0))
+                .unwrap_or(0.0);
+            let approx_char = ((rel_x / (font_size * 0.52)) as usize).min(raw_len);
+            enter_math_paragraph_edit(
+                ui,
+                block_ref,
+                session,
+                source,
+                edit_state,
+                &cold_text,
+                approx_char,
+            );
+        }
+    }
+}
+
 fn paragraph_needs_ast_inline_widgets(node: &MarkdownNode) -> bool {
     node.children.iter().any(|c| {
         matches!(
@@ -4837,7 +5173,23 @@ fn paragraph_needs_ast_inline_widgets(node: &MarkdownNode) -> bool {
                 | MarkdownNodeType::LineBreak
                 | MarkdownNodeType::HtmlInline(_)
                 | MarkdownNodeType::Image { .. }
-        )
+                | MarkdownNodeType::Math { .. }
+        ) || (matches!(
+            c.node_type,
+            MarkdownNodeType::Strong | MarkdownNodeType::Emphasis
+        ) && paragraph_needs_ast_inline_widgets(c))
+    })
+}
+
+fn paragraph_has_inline_math(node: &MarkdownNode) -> bool {
+    node.children.iter().any(|c| match &c.node_type {
+        MarkdownNodeType::Math { display, .. } => !*display,
+        _ => {
+            matches!(
+                c.node_type,
+                MarkdownNodeType::Strong | MarkdownNodeType::Emphasis
+            ) && paragraph_has_inline_math(c)
+        }
     })
 }
 
@@ -4867,6 +5219,23 @@ fn render_paragraph_with_structural_keys(
     indent_level: usize,
     paragraph_indent: ParagraphIndent,
 ) {
+    if paragraph_has_inline_math(node) {
+        render_paragraph_with_math(
+            ui,
+            node,
+            source,
+            edit_state,
+            session,
+            colors,
+            font_size,
+            editor_font,
+            indent_level,
+            paragraph_indent,
+            true,
+        );
+        return;
+    }
+
     if paragraph_needs_ast_inline_widgets(node) {
         let available_width = ui.available_width();
         ui.horizontal(|ui| {
@@ -5801,6 +6170,23 @@ fn render_paragraph(
     indent_level: usize,
     paragraph_indent: ParagraphIndent,
 ) {
+    if paragraph_has_inline_math(node) {
+        render_paragraph_with_math(
+            ui,
+            node,
+            source,
+            edit_state,
+            session,
+            colors,
+            font_size,
+            editor_font,
+            indent_level,
+            paragraph_indent,
+            false,
+        );
+        return;
+    }
+
     if paragraph_needs_ast_inline_widgets(node) {
         let available_width = ui.available_width();
         ui.horizontal(|ui| {
@@ -6270,6 +6656,30 @@ fn render_inline_node(
             // Images break out of the inline flow - end the current row and render as block
             ui.end_row();
             render_image(ui, node, colors, font_size, url, title, *width, *height);
+        }
+
+        MarkdownNodeType::Math { literal, display } => {
+            if *display {
+                ui.end_row();
+                crate::markdown::math::render_display_math_widget(
+                    ui,
+                    literal,
+                    font_size,
+                    editor_font,
+                    colors.text,
+                    colors.link,
+                );
+                ui.end_row();
+            } else {
+                crate::markdown::math::render_inline_math_widget(
+                    ui,
+                    literal,
+                    font_size,
+                    editor_font,
+                    colors.text,
+                    colors.link,
+                );
+            }
         }
 
         MarkdownNodeType::SoftBreak => {

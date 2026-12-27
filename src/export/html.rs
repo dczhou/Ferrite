@@ -774,6 +774,7 @@ pub fn generate_html_document_export(
     comrak_opts.extension.footnotes = true;
     comrak_opts.extension.header_ids = Some(String::new());
     comrak_opts.extension.front_matter_delimiter = Some("---".to_string());
+    comrak_opts.extension.math_dollars = true;
     comrak_opts.render.unsafe_ = true;
     comrak_opts.render.sourcepos = options.include_html_comments;
 
@@ -787,6 +788,7 @@ pub fn generate_html_document_export(
     }
 
     let mut body = markdown_to_html_with_plugins(&md2, &comrak_opts, &plugins);
+    body = replace_math_spans_with_mathml(&body);
 
     let fc = flowchart_colors_for_export(&resolution, syntax_dark_mode);
     body = inject_mermaid_exports(
@@ -917,6 +919,38 @@ pub fn generate_html_document(
     )
 }
 
+/// Convert comrak's `<span data-math-style="...">latex</span>` placeholders into
+/// self-contained MathML Core (rendered natively by modern browsers without JS).
+pub(crate) fn replace_math_spans_with_mathml(html: &str) -> String {
+    static RE: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
+    let re = RE.get_or_init(|| {
+        Regex::new(r#"(?s)<span data-math-style="(inline|display)">(.*?)</span>"#)
+            .expect("static math regex")
+    });
+    re.replace_all(html, |caps: &regex::Captures<'_>| {
+        let is_display = &caps[1] == "display";
+        let latex = decode_basic_html_entities(&caps[2]);
+        let ml = crate::markdown::math::latex_to_mathml(&latex, is_display);
+        if ml.is_empty() {
+            format!(
+                "<code class=\"math-fallback\">{}</code>",
+                html_escape(&latex)
+            )
+        } else {
+            ml
+        }
+    })
+    .into_owned()
+}
+
+fn decode_basic_html_entities(text: &str) -> String {
+    text.replace("&amp;", "&")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+}
+
 pub fn generate_html_fragment(markdown: &str) -> Result<String, HtmlExportError> {
     let mut comrak_opts = Options::default();
     comrak_opts.extension.strikethrough = true;
@@ -925,8 +959,10 @@ pub fn generate_html_fragment(markdown: &str) -> Result<String, HtmlExportError>
     comrak_opts.extension.tasklist = true;
     comrak_opts.extension.footnotes = true;
     comrak_opts.extension.header_ids = Some(String::new());
+    comrak_opts.extension.math_dollars = true;
     comrak_opts.render.unsafe_ = true;
-    Ok(comrak::markdown_to_html(markdown, &comrak_opts))
+    let html = comrak::markdown_to_html(markdown, &comrak_opts);
+    Ok(replace_math_spans_with_mathml(&html))
 }
 
 pub fn export_to_html_file(
@@ -978,5 +1014,27 @@ mod tests {
     fn test_color32_to_css() {
         let c = eframe::egui::Color32::from_rgb(1, 2, 3);
         assert!(color32_to_css(c).contains("1"));
+    }
+}
+
+#[cfg(test)]
+mod math_export_tests {
+    #[test]
+    fn math_spans_become_mathml_without_scripts() {
+        let md = "Inline $\\mathbf{d}$ and display:\n\n$$\\begin{bmatrix} 1 & 2 \\end{bmatrix}$$\n";
+        let html = crate::export::html::generate_html_fragment(md).unwrap();
+        assert!(html.contains("<math"), "expected MathML in HTML: {html}");
+        assert!(
+            html.contains("<mtable"),
+            "expected matrix table in MathML: {html}"
+        );
+        assert!(
+            !html.contains("data-math-style"),
+            "raw math placeholder should be replaced"
+        );
+        assert!(
+            !html.contains("katex"),
+            "pure Rust export must not require KaTeX"
+        );
     }
 }
