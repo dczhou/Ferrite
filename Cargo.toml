@@ -40,6 +40,7 @@ eframe = { version = "0.34", default-features = false, features = [
     "x11",
 ] }
 comrak = "0.22"
+pulldown-latex = "0.8"
 syntect = "5.1"
 two-face = "0.5"  # Extra syntax definitions (PowerShell, TypeScript, etc.)
 serde = { version = "1", features = ["derive"] }

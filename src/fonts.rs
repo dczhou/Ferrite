@@ -36,6 +36,10 @@ const JETBRAINS_BOLD: &[u8] = include_bytes!("../assets/fonts/JetBrainsMono-Bold
 const JETBRAINS_ITALIC: &[u8] = include_bytes!("../assets/fonts/JetBrainsMono-Italic.ttf");
 const JETBRAINS_BOLD_ITALIC: &[u8] = include_bytes!("../assets/fonts/JetBrainsMono-BoldItalic.ttf");
 
+// DejaVu Math TeX Gyre (math symbols, Greek, and Unicode mathematical alphanumeric blocks)
+pub(crate) const FONT_MATH: &str = "DejaVuMath";
+const DEJAVU_MATH: &[u8] = include_bytes!("../assets/fonts/DejaVuMathTeXGyre.ttf");
+
 /// Cache for system font list (expensive to compute, do once)
 static SYSTEM_FONTS_CACHE: OnceLock<Vec<String>> = OnceLock::new();
 
@@ -2633,8 +2637,25 @@ fn create_font_definitions_inner(
         selection.custom_family_names()
     );
 
+    register_math_font(&mut fonts);
     register_phosphor_icon_font(&mut fonts);
     fonts
+}
+
+/// Register DejaVu Math TeX Gyre for LaTeX math glyphs with CJK/emoji fallbacks
+/// (so `\text{中文}` and prose fallbacks still render inside formulas).
+fn register_math_font(fonts: &mut FontDefinitions) {
+    fonts.font_data.insert(
+        FONT_MATH.to_owned(),
+        Arc::new(FontData::from_static(DEJAVU_MATH)),
+    );
+    let mut chain = vec![FONT_MATH.to_owned()];
+    if let Some(fb) = fonts.families.get(&FontFamily::Proportional) {
+        chain.extend(fb.iter().filter(|k| k.as_str() != FONT_MATH).cloned());
+    }
+    fonts
+        .families
+        .insert(FontFamily::Name(FONT_MATH.into()), chain);
 }
 
 /// Register the Phosphor icon font for ribbon/toolbar glyphs.

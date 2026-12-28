@@ -202,20 +202,20 @@ v0.3.1 shipped on November 11, 2026 — see [Recently Completed — v0.3.1](#rec
 #### Math Rendering Engine
 *Plan: parse via [`pulldown-latex`](https://crates.io/crates/pulldown-latex) (LaTeX → MathML, ~95% KaTeX-compatible, actively maintained); build the MathML→egui layout/render layer ourselves. Avoids reinventing the parser — lets us focus on TeX-style box layout and glyph metrics. See `docs/math-support-plan.md` for details.*
 
-- [ ] **LaTeX parser integration** - Adopt `pulldown-latex` (or evaluate [`math-core`](https://github.com/tmke8/math-core)) for `$...$` inline and `$$...$$` display math.
-- [ ] **MathML → egui layout engine** - TeX-style box model (fractions, radicals, scripts, large operators).
-- [ ] **Math fonts** - Embedded glyph subset (Latin Modern Math or STIX) for consistent rendering.
-- [ ] **egui integration** - Render in preview and split views; pick up math automatically in PDF/HTML export.
+- [x] **LaTeX parser integration** - Adopt `pulldown-latex` (or evaluate [`math-core`](https://github.com/tmke8/math-core)) for `$...$` inline and `$$...$$` display math.
+- [x] **MathML → egui layout engine** - TeX-style box model (fractions, radicals, scripts, large operators).
+- [x] **Math fonts** - Embedded glyph subset (DejaVu Math TeX Gyre) for consistent rendering.
+- [x] **egui integration** - Render in Rendered and Split views, with MathML in HTML export.
 
 **Supported LaTeX (Target)**
-- [ ] Fractions, subscripts/superscripts, Greek letters
-- [ ] Operators (`\sum`, `\int`, `\prod`, `\lim`)
-- [ ] Roots, delimiters, matrices
-- [ ] Font styles (`\mathbf`, `\mathit`, `\mathrm`)
+- [x] Fractions, subscripts/superscripts, Greek letters
+- [x] Operators (`\sum`, `\int`, `\prod`, `\lim`)
+- [x] Roots, delimiters, matrices
+- [x] Font styles (`\mathbf`, `\mathit`, `\mathrm`)
 
 **WYSIWYG Features**
 - [ ] Inline math preview while typing
-- [ ] Click-to-edit rendered math
+- [x] Click-to-edit rendered math
 - [ ] Symbol palette
 
 #### Unicode & Complex Script Support — Phase 3 & 4: RTL, BiDi, WYSIWYG

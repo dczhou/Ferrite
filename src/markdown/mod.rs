@@ -71,6 +71,7 @@ pub mod csv_viewer;
 mod editor;
 pub mod formatting;
 mod html_entities;
+pub mod math;
 pub mod mermaid;
 mod parser;
 mod rendered_arrow_nav;

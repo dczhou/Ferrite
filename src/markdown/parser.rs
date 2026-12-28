@@ -42,6 +42,8 @@ pub struct MarkdownOptions {
     pub header_ids: Option<String>,
     /// Treat soft breaks as hard line breaks (renders newlines as `<br>`)
     pub hardbreaks: bool,
+    /// Enable LaTeX math parsing (`$...$`, `$$...$$`, ``$`...`$``, ```` ```math ````)
+    pub math: bool,
 }
 
 impl Default for MarkdownOptions {
@@ -58,6 +60,7 @@ impl Default for MarkdownOptions {
             safe_urls: true,
             header_ids: Some(String::new()),
             hardbreaks: false,
+            math: true,
         }
     }
 }
@@ -77,6 +80,8 @@ impl MarkdownOptions {
         options.extension.description_lists = self.description_lists;
         options.extension.front_matter_delimiter = self.front_matter_delimiter.clone();
         options.extension.header_ids = self.header_ids.clone();
+        options.extension.math_dollars = self.math;
+        options.extension.math_code = self.math;
 
         // Render options
         options.render.unsafe_ = !self.safe_urls;
@@ -317,6 +322,8 @@ pub enum MarkdownNodeType {
     DescriptionDetails,
     /// Front matter (YAML/TOML)
     FrontMatter(String),
+    /// LaTeX math expression (`display` for `$$...$$` / ```` ```math ````, otherwise inline `$...$`)
+    Math { literal: String, display: bool },
     /// Wikilink ([[target]] or [[target|display text]])
     Wikilink {
         /// The link target (file name or path, without .md extension)
@@ -394,6 +401,7 @@ impl MarkdownNode {
         match &self.node_type {
             MarkdownNodeType::Text(t) => output.push_str(t),
             MarkdownNodeType::Code(t) => output.push_str(t),
+            MarkdownNodeType::Math { literal, .. } => output.push_str(literal),
             MarkdownNodeType::SoftBreak => output.push(' '),
             MarkdownNodeType::LineBreak => output.push('\n'),
             MarkdownNodeType::Wikilink { target, display } => {
@@ -606,6 +614,9 @@ pub fn parse_markdown_with_options(
     };
 
     finalize_link_kinds(&mut adjusted_root);
+    if options.math {
+        promote_display_math_blocks(&mut adjusted_root);
+    }
 
     Ok(MarkdownDocument {
         root: adjusted_root,
@@ -615,6 +626,54 @@ pub fn parse_markdown_with_options(
 // ─────────────────────────────────────────────────────────────────────────────
 // Post-Processing Functions
 // ─────────────────────────────────────────────────────────────────────────────
+
+/// Promote standalone `$$...$$` paragraphs and ```` ```math ```` fences into block
+/// `Math { display: true }` nodes so they render as centered display blocks rather
+/// than inline items inside a `TextEdit` paragraph.
+fn promote_display_math_blocks(node: &mut MarkdownNode) {
+    for child in &mut node.children {
+        promote_display_math_blocks(child);
+    }
+
+    // ```` ```math ```` fences are parsed by comrak as CodeBlock with `language: "math"`
+    // (we leave `math_code` / ```` ```math ```` handling here without affecting normal code).
+    if let MarkdownNodeType::CodeBlock {
+        language, literal, ..
+    } = &node.node_type
+    {
+        if language.trim().eq_ignore_ascii_case("math") {
+            node.node_type = MarkdownNodeType::Math {
+                literal: literal.trim_end_matches('\n').to_string(),
+                display: true,
+            };
+            node.children.clear();
+        }
+        return;
+    }
+
+    if matches!(node.node_type, MarkdownNodeType::Paragraph) {
+        // Keep multi-formula or text+formula paragraphs as inline flow; promote a
+        // paragraph consisting of a single display-math node into a block-level
+        // Math node. Whitespace-only SoftBreak children are ignored.
+        let meaningful: Vec<&MarkdownNode> = node
+            .children
+            .iter()
+            .filter(|c| !matches!(c.node_type, MarkdownNodeType::SoftBreak))
+            .collect();
+        if meaningful.len() == 1 {
+            if let MarkdownNodeType::Math { literal, display } = &meaningful[0].node_type {
+                if *display {
+                    node.node_type = MarkdownNodeType::Math {
+                        literal: literal.clone(),
+                        display: true,
+                    };
+                    node.children.clear();
+                    return;
+                }
+            }
+        }
+    }
+}
 
 /// Set [`MarkdownLinkKind`] on link nodes from comrak autolink heuristics.
 fn finalize_link_kinds(node: &mut MarkdownNode) {
@@ -1910,6 +1969,10 @@ fn convert_node_value(
         NodeValue::Strong => MarkdownNodeType::Strong,
         NodeValue::Strikethrough => MarkdownNodeType::Strikethrough,
         NodeValue::Superscript => MarkdownNodeType::Superscript,
+        NodeValue::Math(math) => MarkdownNodeType::Math {
+            literal: math.literal.clone(),
+            display: math.display_math,
+        },
         NodeValue::Link(link) => MarkdownNodeType::Link {
             url: link.url.clone(),
             title: link.title.clone(),
@@ -3620,5 +3683,86 @@ Visible body
         let source = std::fs::read_to_string(&path)
             .unwrap_or_else(|e| panic!("failed to read {}: {e}", path.display()));
         parse_markdown(&source).expect("test_html_entities.md must parse without panic");
+    }
+    #[test]
+    fn test_math_dollars_inline_and_display_parsed() {
+        let md = "深度向量 $\\mathbf{d}(u,v)$ 与 $x_i$ 混排。\n\n$$\\begin{bmatrix} a & b \\\\ c & d \\end{bmatrix}$$\n";
+        let doc = parse_markdown(md).unwrap();
+        let root_children = &doc.root.children;
+        assert_eq!(root_children.len(), 2, "expected paragraph + math block");
+        assert!(matches!(
+            root_children[0].node_type,
+            MarkdownNodeType::Paragraph
+        ));
+        let para_math_count = root_children[0]
+            .children
+            .iter()
+            .filter(|c| matches!(c.node_type, MarkdownNodeType::Math { display: false, .. }))
+            .count();
+        assert_eq!(para_math_count, 2, "two inline math nodes in paragraph");
+
+        assert!(
+            matches!(&root_children[1].node_type, MarkdownNodeType::Math { display: true, literal } if literal.contains("bmatrix")),
+            "standalone $$...$$ must become block Math {{ display: true }}, got {:?}",
+            root_children[1].node_type
+        );
+        assert_eq!(
+            root_children[1].start_line, 3,
+            "math block start line preserved"
+        );
+        assert_eq!(
+            root_children[1].end_line, 3,
+            "math block end line preserved"
+        );
+    }
+
+    #[test]
+    fn test_math_block_multiline_and_math_fence() {
+        let md = "$$\n\\frac{a}{b} + x^2\n$$\n\n```math\nE = mc^2\n```\n";
+        let doc = parse_markdown(md).unwrap();
+        let math_blocks: Vec<_> = doc
+            .root
+            .children
+            .iter()
+            .filter(|n| matches!(n.node_type, MarkdownNodeType::Math { display: true, .. }))
+            .collect();
+        assert_eq!(
+            math_blocks.len(),
+            2,
+            "expected 2 display math blocks, got {math_blocks:?}"
+        );
+        if let MarkdownNodeType::Math { literal, .. } = &math_blocks[1].node_type {
+            assert_eq!(literal.trim(), "E = mc^2");
+        }
+    }
+
+    #[test]
+    fn test_currency_and_escaped_dollars_not_math() {
+        let md = "Price is $100 and $200 total. Escaped \\$5 stays literal.";
+        let doc = parse_markdown(md).unwrap();
+        let para = &doc.root.children[0];
+        assert!(
+            !para
+                .children
+                .iter()
+                .any(|c| matches!(c.node_type, MarkdownNodeType::Math { .. })),
+            "currency must not become math: {para:?}"
+        );
+    }
+
+    #[test]
+    fn test_inline_math_protects_underscores_and_stars_from_markdown() {
+        let md = "$x_i * y^*_{bc}$";
+        let doc = parse_markdown(md).unwrap();
+        let para = &doc.root.children[0];
+        assert!(
+            !para.children.iter().any(|c| matches!(c.node_type, MarkdownNodeType::Emphasis | MarkdownNodeType::Strong)),
+            "LaTeX * inside $...$ must not become emphasis"
+        );
+        assert_eq!(para.children.len(), 1);
+        assert!(matches!(
+            para.children[0].node_type,
+            MarkdownNodeType::Math { display: false, .. }
+        ));
     }
 }
