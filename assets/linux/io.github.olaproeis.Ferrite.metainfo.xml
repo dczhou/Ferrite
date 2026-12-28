@@ -68,6 +68,15 @@
   <content_rating type="oars-1.1" />
 
   <releases>
+    <release version="0.4.0" date="2026-12-28">
+      <description>
+        <p>Native pure-Rust LaTeX math rendering in Rendered and Split views.</p>
+        <ul>
+          <li>Inline $...$ and display $$...$$ formulas (fractions, roots, scripts, operators, matrices) render as typeset equations without JavaScript</li>
+          <li>Click a rendered formula to edit its Markdown source; formulas also export to MathML in HTML</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.3.8" date="2026-12-19">
       <description>
         <p>Automatic line wrapping for long headings in Rendered Preview and Split Preview.</p>

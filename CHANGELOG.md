@@ -5,6 +5,21 @@ All notable changes to Ferrite will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.0] - 2026-12-28
+
+### Added
+
+#### LaTeX math rendering
+- **Native pure-Rust LaTeX math rendering** — Rendered Preview and Split Preview now typeset inline `$...$`, display `$$...$$`, and ```` ```math ```` blocks alongside Markdown prose without any JavaScript runtime (no KaTeX/MathJax) or WebView. Supports fractions, square and nth roots, subscripts/superscripts, Greek letters, large operators (`\sum`, `\int`, `\prod`, `\lim`), accents (`\hat`, `\bar`, etc.), and matrices (`bmatrix`, `pmatrix`, `cases`, `array`, etc.).
+- **Math font support** — Embedded DejaVu Math TeX Gyre font with Unicode mathematical alphanumeric mapping (`\mathbf`, `\mathit`, `\mathrm`, `\mathbb`, `\mathcal`, etc.) and graceful fallback for text/CJK inside formulas.
+- **Click-to-edit math** — Clicking a rendered formula in Rendered or Split view opens Markdown source editing for that block with the caret positioned at the clicked inline formula, preserving normal commit, undo, Escape, and preview-lock behavior.
+- **MathML in HTML export** — HTML export converts LaTeX expressions into self-contained MathML Core (`<math>`) so exported documents render formulas in browsers without JavaScript.
+
+### Fixed
+
+#### Rendered preview and split preview
+- **LaTeX source shown literally instead of formulas** — Expressions such as `$$\mathbf{d}(u,v) = (d_x, d_y, d_z)^T = R_{bc} \cdot \begin{bmatrix} (u - c_x) / f_x \\ (v - c_y) / f_y \\ 1 \end{bmatrix}$$` previously displayed as raw LaTeX source in Rendered view and are now typeset as mathematical formulas.
+
 ## [0.3.8] - 2026-12-19
 
 ### Fixed
@@ -1266,6 +1281,7 @@ Complete ground-up reimplementation of the text editor:
 
 ## Version History
 
+- **0.4.0** - Native pure-Rust LaTeX math rendering in Rendered and Split views (`$...$`, `$$...$$`, ```` ```math ````, matrices, fractions, roots, MathML HTML export). See [0.4.0](#040---2026-12-28).
 - **0.3.8** - Automatic line wrapping for long headings in Rendered Preview and Split Preview (preserving single-line heading editing semantics). See [0.3.8](#038---2026-12-19).
 - **0.3.7** - Mouse wheel up/down page navigation in Print Preview and PDF viewer (with boundary-aware zoomed scrolling and preserved zoom across page turns). See [0.3.7](#037---2026-12-16).
 - **0.3.6** - Pure black PDF body text, reliable `**bold**` rendering (including CJK punctuation & table cells), and a Print button in Print Preview. See [0.3.6](#036---2026-12-02).
@@ -1289,6 +1305,7 @@ Complete ground-up reimplementation of the text editor:
 - **0.2.0** - Major feature release (Split View, Mermaid, Minimap, Git integration, and more)
 - **0.1.0** - Initial public release
 
+[0.4.0]: https://github.com/dczhou/Ferrite/compare/v0.3.8...v0.4.0
 [0.3.8]: https://github.com/dczhou/Ferrite/releases/tag/v0.3.8
 [0.3.7]: https://github.com/dczhou/Ferrite/releases/tag/v0.3.7
 [0.3.6]: https://github.com/dczhou/Ferrite/releases/tag/v0.3.6
